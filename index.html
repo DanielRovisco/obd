@@ -282,7 +282,13 @@ function simRespond(cmd,t){
 const $=s=>document.querySelector(s);
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const SERVICES=[0xFFF0,0xFFE0,0x18F0,0xFFE5,0xFF00,0xFFF6,"e7810a71-73ae-499d-8c15-faa9aef0c3f2","6e400001-b5a3-f393-825b-8f6c1e0f4cdf"];
+const U16=n=>"0000"+n.toString(16).padStart(4,"0")+"-0000-1000-8000-00805f9b34fb";
+const SERVICES=[0xFFF0,0xFFE0,0x18F0,0xFFE5,0xFF00,0xFFF6].map(U16).concat(["e7810a71-73ae-499d-8c15-faa9aef0c3f2","6e400001-b5a3-f393-825b-8f6c1e0f4cdf"]);
+function errText(e){
+  if(e==null)return "erro desconhecido";
+  if(typeof e!=="object")return String(e);
+  return [e.name,e.message,e.code!=null?("código "+e.code):""].filter(Boolean).join(": ")||String(e);
+}
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
   supported:[],active:new Set(["0C","0D","05","04","0B","0F","42"]),vals:{},hist:{},live:false,rows:[],t0:0,simT0:0,wake:null};
 
@@ -324,7 +330,7 @@ function send(cmd,timeout){
     S.rxBuf="";
     const timer=setTimeout(()=>{S.pending=null;rej(new Error("Sem resposta a "+cmd));},timeout);
     S.pending={res,rej,timer};
-    logLine(">",cmd);
+    logLine(">",cmd);S.step="comando "+cmd;
     S.write(cmd+"\r").catch(e=>{clearTimeout(timer);S.pending=null;rej(e);});
   }).then(out=>{logLine("<",out.replace(/[\r\n]+/g," | ").trim());return out;});
   const p=S.chain.then(run,run);S.chain=p.catch(()=>{});return p;
@@ -343,12 +349,13 @@ async function bleWrite(str){
 
 async function connectBle(){
   if(!navigator.bluetooth)throw new Error("Este browser não tem Web Bluetooth");
-  setStatus("A escolher o adaptador...");
+  setStatus("A escolher o adaptador...");S.step="escolher o dispositivo (requestDevice)";
   const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
   S.dev=dev;logLine("i","Dispositivo: "+(dev.name||"(sem nome)"));
   dev.addEventListener("gattserverdisconnected",()=>{if(S.connected&&!S.sim){stopLive();setConn(false);setStatus("Ligação perdida. Volta a ligar.","bad");}});
-  setStatus("A ligar ao adaptador...");
+  setStatus("A ligar ao adaptador...");S.step="ligar ao GATT";
   const server=await dev.gatt.connect();
+  S.step="listar serviços";
   const svcs=await server.getPrimaryServices();
   logLine("i","Serviços encontrados: "+svcs.map(s=>s.uuid).join(", "));
   let rx=null,tx=null;
@@ -363,7 +370,7 @@ async function connectBle(){
     if(r&&w){rx=r;tx=w;break;}
   }
   if(!rx||!tx)throw new Error("O adaptador não expõe um canal série conhecido. Vê a Consola para os serviços encontrados.");
-  S.rx=rx;S.tx=tx;
+  S.rx=rx;S.tx=tx;S.step="ativar notificações";
   await rx.startNotifications();
   rx.addEventListener("characteristicvaluechanged",e=>onData(new TextDecoder().decode(e.target.value)));
   S.write=bleWrite;
@@ -406,7 +413,8 @@ async function doConnect(sim){
   }catch(e){
     S.connected=false;setConn(false);
     try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(_){}
-    setStatus("Falhou: "+(e&&e.message?e.message:e),"bad");logLine("!",String(e&&e.message||e));
+    setStatus("Falhou ao "+(S.step||"ligar")+": "+errText(e)+". Vai ao separador Consola e envia-me o registo.","bad");
+    logLine("!","["+(S.step||"?")+"] "+errText(e));
   }
 }
 function doDisconnect(){
