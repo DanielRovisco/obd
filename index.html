@@ -67,6 +67,11 @@ textarea{font:12px ui-monospace,Menlo,monospace;min-height:120px}
     <h2>Estado</h2>
     <div id="statusBox" class="mut">Ainda sem ligação.</div>
   </div>
+  <div class="card">
+    <h2>Registo da ligação</h2>
+    <pre id="log2"></pre>
+    <div class="row"><button id="btnLog2Copy">Copiar registo</button></div>
+  </div>
 </section>
 
 <section id="s-direto">
@@ -296,6 +301,7 @@ function logLine(dir,txt){
   const pre=$("#log");pre.textContent+=dir+" "+txt+"\n";
   const l=pre.textContent.split("\n");if(l.length>400)pre.textContent=l.slice(-300).join("\n");
   pre.scrollTop=pre.scrollHeight;
+  const p2=$("#log2");p2.textContent=pre.textContent;p2.scrollTop=p2.scrollHeight;
 }
 function setStatus(msg,kind){
   const b=$("#statusBox");b.textContent=msg;b.className=kind==="bad"?"":"mut";b.style.color=kind==="bad"?"var(--bad)":"";
@@ -336,15 +342,34 @@ function send(cmd,timeout){
   const p=S.chain.then(run,run);S.chain=p.catch(()=>{});return p;
 }
 
-async function bleWrite(str){
+async function bleWriteTo(ch,mode,str){
   const data=new TextEncoder().encode(str);
   for(let i=0;i<data.length;i+=20){
-    const chunk=data.slice(i,i+20),p=S.tx.properties;
-    if(p.writeWithoutResponse&&S.tx.writeValueWithoutResponse)await S.tx.writeValueWithoutResponse(chunk);
-    else if(S.tx.writeValueWithResponse)await S.tx.writeValueWithResponse(chunk);
-    else await S.tx.writeValue(chunk);
+    const chunk=data.slice(i,i+20);
+    if(mode==="nr"&&ch.writeValueWithoutResponse)await ch.writeValueWithoutResponse(chunk);
+    else if(mode==="wr"&&ch.writeValueWithResponse)await ch.writeValueWithResponse(chunk);
+    else await ch.writeValue(chunk);
     if(data.length>20)await sleep(8);
   }
+}
+const bleWrite=str=>bleWriteTo(S.tx,S.txMode,str);
+async function probeChannels(all){
+  const writers=all.filter(x=>x.c.properties.write||x.c.properties.writeWithoutResponse);
+  for(const w of writers){
+    const modes=[];
+    if(w.c.properties.writeWithoutResponse)modes.push("nr");
+    if(w.c.properties.write)modes.push("wr");
+    for(const mode of modes){
+      for(const cmd of ["ATI\r","ATZ\r"]){
+        S.lastNotifier=null;S.rxBuf="";
+        logLine("?","sonda "+w.c.uuid.slice(4,8)+" "+mode+" "+JSON.stringify(cmd));
+        try{await bleWriteTo(w.c,mode,cmd);}catch(e){logLine("!","escrita: "+errText(e));continue;}
+        for(let i=0;i<10&&!S.lastNotifier;i++)await sleep(100);
+        if(S.lastNotifier)return {tx:w.c,rx:S.lastNotifier,mode};
+      }
+    }
+  }
+  return null;
 }
 
 async function connectBle(){
@@ -358,21 +383,33 @@ async function connectBle(){
   S.step="listar serviços";
   const svcs=await server.getPrimaryServices();
   logLine("i","Serviços encontrados: "+svcs.map(s=>s.uuid).join(", "));
-  let rx=null,tx=null;
+  const all=[];
   for(const s of svcs){
     const chars=await s.getCharacteristics();
-    let r=null,w=null;
     for(const c of chars){
+      all.push({s,c});
       logLine("i","  "+s.uuid.slice(4,8)+"/"+c.uuid.slice(4,8)+" "+Object.keys(c.properties).filter(k=>c.properties[k]).join(","));
-      if((c.properties.notify||c.properties.indicate)&&!r)r=c;
-      if((c.properties.write||c.properties.writeWithoutResponse)&&!w)w=c;
     }
-    if(r&&w){rx=r;tx=w;break;}
   }
-  if(!rx||!tx)throw new Error("O adaptador não expõe um canal série conhecido. Vê a Consola para os serviços encontrados.");
-  S.rx=rx;S.tx=tx;S.step="ativar notificações";
-  await rx.startNotifications();
-  rx.addEventListener("characteristicvaluechanged",e=>onData(new TextDecoder().decode(e.target.value)));
+  S.step="ativar notificações";S.rx=null;S.lastNotifier=null;
+  const handler=e=>{
+    const dv=e.target.value,v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);
+    const txt=new TextDecoder().decode(v);
+    logLine("<*",e.target.uuid.slice(4,8)+" hex "+[...v].map(hex2).join(" ")+" | "+JSON.stringify(txt));
+    S.lastNotifier=e.target;
+    if(!S.rx||e.target===S.rx)onData(txt);
+  };
+  for(const x of all){
+    if(!(x.c.properties.notify||x.c.properties.indicate))continue;
+    try{await x.c.startNotifications();x.c.addEventListener("characteristicvaluechanged",handler);}
+    catch(e){logLine("!","notificações "+x.c.uuid.slice(4,8)+": "+errText(e));}
+  }
+  await sleep(500);
+  S.step="testar os canais";setStatus("A testar os canais do adaptador...");
+  const found=await probeChannels(all);
+  if(!found)throw new Error("O adaptador não respondeu a comandos AT em nenhum canal (pode usar um protocolo próprio da Carista). Vê a Consola.");
+  S.tx=found.tx;S.rx=found.rx;S.txMode=found.mode;
+  logLine("i","Canal escolhido: escrita "+found.tx.uuid.slice(4,8)+" ("+found.mode+"), leitura "+found.rx.uuid.slice(4,8));
   S.write=bleWrite;
 }
 
@@ -577,7 +614,7 @@ $("#btnSend").onclick=async()=>{
 };
 $("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("#btnSend").click();});
 $("#btnLogClear").onclick=()=>{$("#log").textContent="";};
-$("#btnLogCopy").onclick=async()=>{try{await navigator.clipboard.writeText($("#log").textContent);$("#btnLogCopy").textContent="Copiado";setTimeout(()=>$("#btnLogCopy").textContent="Copiar registo",1500);}catch(e){}};
+["btnLogCopy","btnLog2Copy"].forEach(id=>{$("#"+id).onclick=async()=>{try{await navigator.clipboard.writeText($("#log").textContent);$("#"+id).textContent="Copiado";setTimeout(()=>$("#"+id).textContent="Copiar registo",1500);}catch(e){}};});
 try{const v=localStorage.getItem("obd-vehicle");if(v)$("#vehicle").value=v;}catch(e){}
 $("#vehicle").addEventListener("change",()=>{try{localStorage.setItem("obd-vehicle",$("#vehicle").value);}catch(e){}});
 
