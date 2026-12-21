@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OBD Carista</title>
+<meta name="claude:search" content="Aplicação de diagnóstico automóvel que liga por Bluetooth a um adaptador OBD2 (ELM327, Carista). Mostra dados em direto como rotações, velocidade e temperatura, lê e apaga códigos de avaria com descrição em português, e inclui um simulador, uma consola de comandos e exportação CSV. Parecida com Torque ou Car Scanner.">
+<style>
+:root{--bg:#0f1216;--card:#1a1f26;--line:#2a313b;--tx:#e8edf3;--mut:#8b97a6;--ac:#3ddc97;--warn:#ffb020;--bad:#ff5d5d}
+@media (prefers-color-scheme:light){:root{--bg:#f4f6f8;--card:#fff;--line:#d9dee5;--tx:#16202b;--mut:#5f6b7a;--ac:#0a9d63;--warn:#b86e00;--bad:#c62828}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding-bottom:76px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;flex:1}
+.pill{font-size:12px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.pill.on{color:var(--ac);border-color:var(--ac)}
+main{padding:14px;max-width:720px;margin:0 auto}
+section{display:none}section.act{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 8px}
+p{margin:6px 0}.mut{color:var(--mut);font-size:14px}
+button{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:46px}
+button.pri{background:var(--ac);color:#04140c;border-color:var(--ac);font-weight:600}
+button.dng{border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.45}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>button{flex:1}
+.banner{border:1px solid var(--warn);color:var(--warn);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:14px;display:none}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;background:none;font-size:13px;color:var(--mut);min-height:58px}
+nav button.act{color:var(--ac);font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;min-height:92px}
+.tile .lbl{font-size:12px;color:var(--mut)}
+.tile .val{font-size:30px;font-weight:650;font-variant-numeric:tabular-nums}
+.tile .val small{font-size:13px;color:var(--mut);margin-left:4px;font-weight:400}
+.spark{width:100%;height:24px}.spark polyline{fill:none;stroke:var(--ac);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.chip{padding:6px 10px;min-height:0;font-size:13px;border-radius:99px}
+.chip.on{background:var(--ac);color:#04140c;border-color:var(--ac)}
+.dtc{border-top:1px solid var(--line);padding:10px 0}.dtc:first-child{border-top:0}
+.dtc b{font-size:18px}.dtc a{color:var(--ac);font-size:13px}
+.tag{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut);margin-left:6px}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;font:12px/1.35 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:46vh;overflow:auto;margin:8px 0}
+input,textarea{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%}
+textarea{font:12px ui-monospace,Menlo,monospace;min-height:120px}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.kv:first-of-type{border-top:0}
+.ok{color:var(--ac)}.inc{color:var(--warn)}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+#modal .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;max-width:420px}
+</style>
+</head>
+<body>
+<header><h1>OBD Carista</h1><span class="pill" id="pill">desligado</span></header>
+<main>
+<div class="banner" id="banner"></div>
+
+<section id="s-ligar" class="act">
+  <div class="card">
+    <h2>1. Ligar ao adaptador</h2>
+    <p class="mut">Mete o adaptador na porta OBD do carro e liga a ignição (posição II, sem ligar o motor). Depois carrega em ligar e escolhe o adaptador na lista.</p>
+    <div class="row"><button class="pri" id="btnConnect">Ligar por Bluetooth</button></div>
+    <div class="row" style="margin-top:8px"><button id="btnSim">Modo simulador</button><button id="btnDisc" disabled>Desligar</button></div>
+    <p class="mut" id="connInfo" style="margin-top:10px"></p>
+  </div>
+  <div class="card">
+    <h2>Estado</h2>
+    <div id="statusBox" class="mut">Ainda sem ligação.</div>
+  </div>
+</section>
+
+<section id="s-direto">
+  <div class="card">
+    <h2>Dados em direto</h2>
+    <div class="row"><button class="pri" id="btnLive" disabled>Iniciar</button><button id="btnCsv" disabled>Copiar CSV</button></div>
+    <div class="chips" id="chips"></div>
+    <textarea id="csvBox" readonly style="display:none"></textarea>
+  </div>
+  <div class="grid" id="tiles"></div>
+</section>
+
+<section id="s-avarias">
+  <div class="card">
+    <h2>Códigos de avaria</h2>
+    <div class="row"><button class="pri" id="btnDtc" disabled>Ler avarias</button><button id="btnFreeze" disabled>Dados congelados</button></div>
+    <label class="mut" style="display:block;margin-top:10px">Veículo (usado na pesquisa de cada código)</label>
+    <input id="vehicle" value="Audi A4 B8 2.0 TDI" autocomplete="off">
+  </div>
+  <div class="card" id="dtcOut" style="display:none"></div>
+  <div class="card">
+    <h2>Apagar avarias</h2>
+    <p class="mut">Apaga os códigos e dados congelados e reinicia os monitores de emissões. Não resolve a causa: se o problema persistir, o código volta.</p>
+    <div class="row"><button class="dng" id="btnClear" disabled>Apagar avarias</button></div>
+  </div>
+</section>
+
+<section id="s-info">
+  <div class="card">
+    <h2>Informação do carro</h2>
+    <div class="row"><button class="pri" id="btnInfo" disabled>Ler informação</button></div>
+    <div id="infoOut" style="margin-top:8px"></div>
+  </div>
+</section>
+
+<section id="s-consola">
+  <div class="card">
+    <h2>Consola</h2>
+    <p class="mut">Comandos AT e OBD à mão (ex.: ATRV, 0100, 03). Útil para depurar o adaptador.</p>
+    <div class="row"><input id="cmd" placeholder="ATRV" autocapitalize="characters" autocomplete="off" style="flex:3"><button id="btnSend" disabled>Enviar</button></div>
+    <pre id="log"></pre>
+    <div class="row"><button id="btnLogCopy">Copiar registo</button><button id="btnLogClear">Limpar</button></div>
+  </div>
+</section>
+</main>
+
+<nav id="nav">
+  <button data-t="ligar" class="act">Ligar</button>
+  <button data-t="direto">Direto</button>
+  <button data-t="avarias">Avarias</button>
+  <button data-t="info">Info</button>
+  <button data-t="consola">Consola</button>
+</nav>
+<div id="modal"><div class="box"><h2 id="mTitle" style="margin:0 0 8px"></h2><p id="mText"></p><div class="row" style="margin-top:12px"><button id="mNo">Cancelar</button><button class="dng" id="mYes">Confirmar</button></div></div></div>
+
+<script>
+"use strict";
+//<CORE
+const hex2=n=>n.toString(16).toUpperCase().padStart(2,"0");
+const T=(pid,name,unit,bytes,dp,dec,enc,sim)=>({pid,name,unit,bytes,dp,dec,enc,sim});
+const PIDS=[
+ T("04","Carga do motor","%",1,0,a=>a*100/255,v=>[v*255/100],t=>25+15*Math.sin(t/3)),
+ T("05","Temp. líquido","°C",1,0,a=>a-40,v=>[v+40],t=>86+3*Math.sin(t/20)),
+ T("0B","Pressão coletor (MAP)","kPa",1,0,a=>a,v=>[v],t=>140+60*Math.sin(t/4)),
+ T("0C","Rotações","rpm",2,0,(a,b)=>(a*256+b)/4,v=>{const r=Math.round(v*4);return[r>>8,r&255];},t=>1700+900*Math.sin(t/5)),
+ T("0D","Velocidade","km/h",1,0,a=>a,v=>[v],t=>60+40*Math.sin(t/8)),
+ T("0F","Temp. ar admissão","°C",1,0,a=>a-40,v=>[v+40],t=>34+2*Math.sin(t/15)),
+ T("10","Fluxo de ar (MAF)","g/s",2,1,(a,b)=>(a*256+b)/100,v=>{const r=Math.round(v*100);return[r>>8,r&255];},t=>18+10*Math.sin(t/4)),
+ T("11","Acelerador","%",1,0,a=>a*100/255,v=>[v*255/100],t=>22+15*Math.sin(t/4)),
+ T("23","Pressão do rail","kPa",2,0,(a,b)=>(a*256+b)*10,v=>{const r=Math.round(v/10);return[r>>8,r&255];},t=>40000+8000*Math.sin(t/6)),
+ T("33","Pressão barométrica","kPa",1,0,a=>a,v=>[v],t=>101),
+ T("42","Tensão do módulo","V",2,1,(a,b)=>(a*256+b)/1000,v=>{const r=Math.round(v*1000);return[r>>8,r&255];},t=>14.1),
+ T("46","Temp. ambiente","°C",1,0,a=>a-40,v=>[v+40],t=>12),
+ T("5C","Temp. óleo","°C",1,0,a=>a-40,v=>[v+40],t=>92+2*Math.sin(t/25)),
+ T("5E","Consumo","L/h",2,1,(a,b)=>(a*256+b)/20,v=>{const r=Math.round(v*20);return[r>>8,r&255];},t=>4+2*Math.sin(t/5))
+];
+PIDS.forEach(d=>{d.every=["33","46","5C","42"].includes(d.pid)?10:1;});
+const BY=Object.fromEntries(PIDS.map(d=>[d.pid,d]));
+
+const DTC_DB={
+P0016:"Correlação cambota/árvore de cames (banco 1, sensor A)",P0045:"Circuito do solenoide de controlo do turbo",
+P0087:"Pressão do rail de combustível demasiado baixa",P0088:"Pressão do rail de combustível demasiado alta",P0089:"Regulador de pressão de combustível: desempenho",
+P0100:"Circuito do medidor de massa de ar (MAF)",P0101:"MAF fora do intervalo ou com desempenho incorreto",P0102:"MAF: sinal baixo",P0103:"MAF: sinal alto",
+P0105:"Circuito do sensor de pressão do coletor (MAP)",P0106:"MAP fora do intervalo ou com desempenho incorreto",P0107:"MAP: sinal baixo",P0108:"MAP: sinal alto",
+P0110:"Circuito do sensor de temperatura do ar de admissão",P0112:"Temperatura do ar de admissão: sinal baixo",P0113:"Temperatura do ar de admissão: sinal alto",
+P0115:"Circuito do sensor de temperatura do líquido de arrefecimento",P0116:"Temperatura do líquido fora do intervalo",P0117:"Temperatura do líquido: sinal baixo",P0118:"Temperatura do líquido: sinal alto",
+P0120:"Circuito do sensor de posição do acelerador/pedal",P0121:"Posição do acelerador: desempenho",P0122:"Posição do acelerador: sinal baixo",P0123:"Posição do acelerador: sinal alto",
+P0128:"Termóstato: temperatura do líquido abaixo da regulação",P0171:"Mistura pobre (banco 1)",P0172:"Mistura rica (banco 1)",
+P0190:"Circuito do sensor de pressão do rail",P0191:"Sensor de pressão do rail fora do intervalo",P0192:"Sensor de pressão do rail: sinal baixo",P0193:"Sensor de pressão do rail: sinal alto",
+P0200:"Circuito do injetor",P0201:"Circuito do injetor do cilindro 1",P0202:"Circuito do injetor do cilindro 2",P0203:"Circuito do injetor do cilindro 3",P0204:"Circuito do injetor do cilindro 4",
+P0234:"Sobrepressão do turbo",P0235:"Circuito do sensor de pressão do turbo",P0236:"Sensor de pressão do turbo: desempenho",P0237:"Sensor de pressão do turbo: sinal baixo",P0238:"Sensor de pressão do turbo: sinal alto",
+P0243:"Circuito da válvula wastegate A",P0245:"Wastegate A: sinal baixo",P0246:"Wastegate A: sinal alto",P0299:"Subpressão do turbo (pressão abaixo do pedido)",
+P0300:"Falhas de combustão aleatórias",P0301:"Falhas de combustão no cilindro 1",P0302:"Falhas de combustão no cilindro 2",P0303:"Falhas de combustão no cilindro 3",P0304:"Falhas de combustão no cilindro 4",
+P0335:"Circuito do sensor de posição da cambota",P0336:"Sensor da cambota: desempenho",P0340:"Circuito do sensor da árvore de cames",P0341:"Sensor da árvore de cames: desempenho",
+P0380:"Circuito das velas de incandescência A",P0381:"Circuito da luz indicadora das velas de incandescência",
+P0400:"Fluxo de recirculação de gases (EGR)",P0401:"Fluxo EGR insuficiente",P0402:"Fluxo EGR excessivo",P0403:"Circuito de controlo da EGR",P0404:"EGR fora do intervalo ou com desempenho incorreto",P0405:"Sensor EGR: sinal baixo",P0406:"Sensor EGR: sinal alto",
+P0420:"Eficiência do catalisador abaixo do limite (banco 1)",
+P0470:"Circuito do sensor de pressão dos gases de escape",P0471:"Sensor de pressão dos gases de escape: desempenho",P0472:"Sensor de pressão dos gases de escape: sinal baixo",P0473:"Sensor de pressão dos gases de escape: sinal alto",
+P0480:"Circuito de controlo da ventoinha 1",P0500:"Sensor de velocidade do veículo",P0505:"Controlo da marcha lenta",P0562:"Tensão do sistema baixa",P0563:"Tensão do sistema alta",
+P0571:"Circuito do interruptor do travão",P0601:"Erro de memória da centralina",P0606:"Falha do processador da centralina",P0670:"Circuito do módulo das velas de incandescência",
+P242F:"Filtro de partículas (DPF): acumulação de cinza",P2002:"Eficiência do filtro de partículas (DPF) abaixo do limite",
+P2452:"Circuito do sensor de pressão diferencial do DPF",P2453:"Sensor de pressão diferencial do DPF: desempenho",P2454:"Sensor de pressão diferencial do DPF: sinal baixo",P2455:"Sensor de pressão diferencial do DPF: sinal alto",
+P2458:"Duração da regeneração do DPF",P2463:"DPF: acumulação excessiva de fuligem"
+};
+function describeDtc(c){
+  if(DTC_DB[c])return DTC_DB[c];
+  if(c[0]==="P"&&(c[1]==="1"||c[1]==="3"))return "Código específico do fabricante: pesquisa pelo número";
+  if(c[0]==="P"&&c[1]==="2")return "Código genérico sem descrição guardada: pesquisa pelo número";
+  return "Sem descrição guardada: pesquisa pelo número";
+}
+
+function cleanLines(raw){
+  const lines=[],status=[];
+  String(raw).split(/[\r\n]+/).forEach(l=>{
+    const t=l.trim().toUpperCase(); if(!t)return;
+    if(/[^0-9A-F:\s]/.test(t)){status.push(t);return;}
+    let s=t.replace(/\s/g,""),cont=false;
+    const m=s.match(/^([0-9A-F]):(.*)$/);
+    if(m){cont=m[1]!=="0";s=m[2];}
+    else if(/^[0-9A-F]{3}$/.test(s))return;
+    lines.push({hex:s,cont});
+  });
+  return {lines,status};
+}
+function payloads(raw,prefix){
+  const {lines}=cleanLines(raw),res=[];
+  for(const l of lines){
+    if(!l.cont&&l.hex.startsWith(prefix))res.push(l.hex);
+    else if(l.cont&&res.length)res[res.length-1]+=l.hex;
+  }
+  return res;
+}
+function dtcFromWord(w){
+  const v=parseInt(w,16);
+  return "PCBU"[(v>>14)&3]+((v>>12)&3)+(v&0xFFF).toString(16).toUpperCase().padStart(3,"0");
+}
+function decodeDtcs(raw,mode){
+  const out=[];
+  payloads(raw,mode).forEach(p=>{
+    let h=p.slice(2);
+    if(h.length%4===2)h=h.slice(2);
+    for(let i=0;i+4<=h.length;i+=4){const w=h.substr(i,4);if(w!=="0000")out.push(dtcFromWord(w));}
+  });
+  return [...new Set(out)];
+}
+function decodePid(raw,def,mode){
+  mode=mode||"41";
+  const pre=mode+def.pid+(mode==="42"?"00":"");
+  const ps=payloads(raw,pre); if(!ps.length)return null;
+  const d=ps[0].slice(pre.length); if(d.length<def.bytes*2)return null;
+  const a=parseInt(d.substr(0,2),16),b=def.bytes>1?parseInt(d.substr(2,2),16):0;
+  return def.dec(a,b);
+}
+function parseSupported(raw,base){
+  const ps=payloads(raw,"41"+hex2(base)); if(!ps.length)return [];
+  const d=ps[0].slice(4); if(d.length<8)return [];
+  const mask=parseInt(d.substr(0,8),16)>>>0,out=[];
+  for(let i=0;i<32;i++)if((mask&(1<<(31-i)))!==0)out.push(base+i+1);
+  return out;
+}
+function decodeVin(raw){
+  const ps=payloads(raw,"4902"); if(!ps.length)return null;
+  const h=ps.length>1?ps.map(p=>p.slice(6)).join(""):ps[0].slice(6);
+  let s="";
+  for(let i=0;i+2<=h.length;i+=2){const c=parseInt(h.substr(i,2),16);if(c>=48&&c<=90)s+=String.fromCharCode(c);}
+  return s||null;
+}
+function decodeReadiness(raw){
+  const ps=payloads(raw,"4101"); if(!ps.length)return null;
+  const d=ps[0].slice(4); if(d.length<8)return null;
+  const [A,B,C,D]=[0,2,4,6].map(i=>parseInt(d.substr(i,2),16));
+  const diesel=!!(B&8),items=[];
+  [["Falhas de combustão",0],["Sistema de combustível",1],["Componentes",2]].forEach(([n,i])=>{
+    if(B&(1<<i))items.push({name:n,ok:!(B&(1<<(4+i)))});
+  });
+  const names=diesel?["Catalisador NMHC","Catalisador NOx/SCR",null,"Pressão de sobrealimentação",null,"Sensor de gases de escape","Filtro de partículas (DPF)","EGR / VVT"]
+    :["Catalisador","Catalisador aquecido","Evaporação (EVAP)","Ar secundário","Ar condicionado","Sondas O2","Aquecimento das sondas O2","EGR"];
+  names.forEach((n,i)=>{if(n&&(C&(1<<i)))items.push({name:n,ok:!(D&(1<<i))});});
+  return {mil:!!(A&0x80),count:A&0x7F,diesel,items};
+}
+
+/* Simulador */
+let simCleared=false;
+function buildMask(base){
+  let m=0;
+  PIDS.forEach(d=>{const p=parseInt(d.pid,16);if(p>base&&p<=base+32)m|=(1<<(32-(p-base)));});
+  if(PIDS.some(d=>parseInt(d.pid,16)>base+32))m|=1;
+  return (m>>>0).toString(16).toUpperCase().padStart(8,"0").replace(/../g,"$& ").trim();
+}
+function simRespond(cmd,t){
+  const c=cmd.replace(/\s/g,"").toUpperCase();
+  if(c==="ATZ")return "ELM327 v1.5";
+  if(c==="ATRV")return "12.6V";
+  if(c==="ATDPN")return "A6";
+  if(c.startsWith("AT"))return "OK";
+  if(/^01(00|20|40|60)$/.test(c)){const b=parseInt(c.slice(2),16);return "41 "+hex2(b)+" "+buildMask(b);}
+  if(c==="0101")return simCleared?"41 01 00 0F 41 00":"41 01 82 0F 41 40";
+  if(c==="03")return simCleared?"43 00":"43 02 02 99 20 02";
+  if(c==="07")return "47 00";
+  if(c==="0A")return "4A 00";
+  if(c==="04"){simCleared=true;return "44";}
+  if(c==="0902")return "014\r0: 49 02 01 57 41 55\r1: 5A 5A 5A 38 4B 58 58\r2: 41 30 30 30 30 30 31";
+  if(c==="020200")return simCleared?"NO DATA":"42 02 00 02 99";
+  let m=c.match(/^01([0-9A-F]{2})$/);
+  if(m&&BY[m[1]]){const d=BY[m[1]];return "41 "+d.pid+" "+d.enc(d.sim(t)).map(x=>hex2(Math.round(x))).join(" ");}
+  m=c.match(/^02([0-9A-F]{2})00$/);
+  if(m&&BY[m[1]]&&!simCleared){const d=BY[m[1]];return "42 "+d.pid+" 00 "+d.enc(d.sim(0)).map(x=>hex2(Math.round(x))).join(" ");}
+  return "NO DATA";
+}
+//</CORE
+
+/* ---------- Interface e Bluetooth ---------- */
+const $=s=>document.querySelector(s);
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const SERVICES=[0xFFF0,0xFFE0,0x18F0,0xFFE5,0xFF00,0xFFF6,"e7810a71-73ae-499d-8c15-faa9aef0c3f2","6e400001-b5a3-f393-825b-8f6c1e0f4cdf"];
+const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
+  supported:[],active:new Set(["0C","0D","05","04","0B","0F","42"]),vals:{},hist:{},live:false,rows:[],t0:0,simT0:0,wake:null};
+
+function logLine(dir,txt){
+  const pre=$("#log");pre.textContent+=dir+" "+txt+"\n";
+  const l=pre.textContent.split("\n");if(l.length>400)pre.textContent=l.slice(-300).join("\n");
+  pre.scrollTop=pre.scrollHeight;
+}
+function setStatus(msg,kind){
+  const b=$("#statusBox");b.textContent=msg;b.className=kind==="bad"?"":"mut";b.style.color=kind==="bad"?"var(--bad)":"";
+}
+function setConn(on){
+  S.connected=on;
+  $("#pill").textContent=on?(S.sim?"simulador":"ligado"):"desligado";
+  $("#pill").className="pill"+(on?" on":"");
+  ["btnLive","btnDtc","btnFreeze","btnClear","btnInfo","btnSend","btnDisc"].forEach(i=>$("#"+i).disabled=!on);
+  $("#btnConnect").disabled=on;$("#btnSim").disabled=on;
+}
+function confirmBox(title,text,ok){
+  return new Promise(res=>{
+    $("#mTitle").textContent=title;$("#mText").textContent=text;$("#mYes").textContent=ok||"Confirmar";
+    const m=$("#modal");m.style.display="flex";
+    const done=v=>{m.style.display="none";$("#mYes").onclick=null;$("#mNo").onclick=null;res(v);};
+    $("#mYes").onclick=()=>done(true);$("#mNo").onclick=()=>done(false);
+  });
+}
+
+function onData(txt){
+  S.rxBuf+=txt;
+  if(S.pending&&S.rxBuf.indexOf(">")>=0){
+    const out=S.rxBuf.split(">")[0];S.rxBuf="";
+    const p=S.pending;S.pending=null;clearTimeout(p.timer);p.res(out);
+  }
+}
+function send(cmd,timeout){
+  timeout=timeout||4000;
+  const run=()=>new Promise((res,rej)=>{
+    if(!S.connected)return rej(new Error("Sem ligação"));
+    S.rxBuf="";
+    const timer=setTimeout(()=>{S.pending=null;rej(new Error("Sem resposta a "+cmd));},timeout);
+    S.pending={res,rej,timer};
+    logLine(">",cmd);
+    S.write(cmd+"\r").catch(e=>{clearTimeout(timer);S.pending=null;rej(e);});
+  }).then(out=>{logLine("<",out.replace(/[\r\n]+/g," | ").trim());return out;});
+  const p=S.chain.then(run,run);S.chain=p.catch(()=>{});return p;
+}
+
+async function bleWrite(str){
+  const data=new TextEncoder().encode(str);
+  for(let i=0;i<data.length;i+=20){
+    const chunk=data.slice(i,i+20),p=S.tx.properties;
+    if(p.writeWithoutResponse&&S.tx.writeValueWithoutResponse)await S.tx.writeValueWithoutResponse(chunk);
+    else if(S.tx.writeValueWithResponse)await S.tx.writeValueWithResponse(chunk);
+    else await S.tx.writeValue(chunk);
+    if(data.length>20)await sleep(8);
+  }
+}
+
+async function connectBle(){
+  if(!navigator.bluetooth)throw new Error("Este browser não tem Web Bluetooth");
+  setStatus("A escolher o adaptador...");
+  const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SERVICES});
+  S.dev=dev;logLine("i","Dispositivo: "+(dev.name||"(sem nome)"));
+  dev.addEventListener("gattserverdisconnected",()=>{if(S.connected&&!S.sim){stopLive();setConn(false);setStatus("Ligação perdida. Volta a ligar.","bad");}});
+  setStatus("A ligar ao adaptador...");
+  const server=await dev.gatt.connect();
+  const svcs=await server.getPrimaryServices();
+  logLine("i","Serviços encontrados: "+svcs.map(s=>s.uuid).join(", "));
+  let rx=null,tx=null;
+  for(const s of svcs){
+    const chars=await s.getCharacteristics();
+    let r=null,w=null;
+    for(const c of chars){
+      logLine("i","  "+s.uuid.slice(4,8)+"/"+c.uuid.slice(4,8)+" "+Object.keys(c.properties).filter(k=>c.properties[k]).join(","));
+      if((c.properties.notify||c.properties.indicate)&&!r)r=c;
+      if((c.properties.write||c.properties.writeWithoutResponse)&&!w)w=c;
+    }
+    if(r&&w){rx=r;tx=w;break;}
+  }
+  if(!rx||!tx)throw new Error("O adaptador não expõe um canal série conhecido. Vê a Consola para os serviços encontrados.");
+  S.rx=rx;S.tx=tx;
+  await rx.startNotifications();
+  rx.addEventListener("characteristicvaluechanged",e=>onData(new TextDecoder().decode(e.target.value)));
+  S.write=bleWrite;
+}
+
+async function initElm(){
+  await send("ATZ",5000).catch(()=>{});
+  await sleep(300);
+  for(const c of ["ATE0","ATL0","ATS0","ATH0","ATAT1","ATSP0"])await send(c,3000);
+  setStatus("A procurar o protocolo do carro (pode demorar uns segundos)...");
+  const raw=await send("0100",15000);
+  if(!payloads(raw,"4100").length){
+    const st=cleanLines(raw).status.join(" ");
+    throw new Error("O carro não respondeu ("+(st||"sem dados")+"). Confirma que a ignição está ligada (posição II).");
+  }
+  S.supported=[];
+  for(const base of [0,0x20,0x40,0x60]){
+    const r=base===0?raw:await send("01"+hex2(base),6000).catch(()=>"");
+    const ps=parseSupported(r,base);S.supported.push(...ps);
+    if(!ps.includes(base+32))break;
+  }
+  const volt=await send("ATRV").then(r=>r.replace(/[\r\n]+/g," ").trim()).catch(()=>"?");
+  const proto=await send("ATDPN").then(r=>r.replace(/[\r\n]+/g," ").trim()).catch(()=>"?");
+  return {volt,proto};
+}
+
+async function doConnect(sim){
+  try{
+    S.sim=!!sim;S.vals={};S.hist={};S.rows=[];
+    if(sim){
+      S.simT0=Date.now();simCleared=false;
+      S.write=async s=>{const cmd=s.replace(/\r/g,"").trim();setTimeout(()=>onData(simRespond(cmd,(Date.now()-S.simT0)/1000)+"\r\r>"),35);};
+    }else await connectBle();
+    S.connected=true;
+    const info=await initElm();
+    setConn(true);buildChips();
+    $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+" · Protocolo "+info.proto+" · "+S.supported.length+" parâmetros disponíveis.";
+    setStatus("Ligado. Vai ao separador Direto ou Avarias.");
+    try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}
+  }catch(e){
+    S.connected=false;setConn(false);
+    try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(_){}
+    setStatus("Falhou: "+(e&&e.message?e.message:e),"bad");logLine("!",String(e&&e.message||e));
+  }
+}
+function doDisconnect(){
+  stopLive();
+  try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(e){}
+  try{if(S.wake)S.wake.release();}catch(e){}
+  S.connected=false;setConn(false);setStatus("Desligado.");
+}
+
+/* ---------- Direto ---------- */
+function buildChips(){
+  const box=$("#chips");box.textContent="";
+  const avail=PIDS.filter(d=>S.supported.includes(parseInt(d.pid,16)));
+  const list=avail.length?avail:[];
+  S.active=new Set([...S.active].filter(p=>list.some(d=>d.pid===p)));
+  if(!S.active.size)list.slice(0,6).forEach(d=>S.active.add(d.pid));
+  list.forEach(d=>{
+    const b=el("button","chip"+(S.active.has(d.pid)?" on":""),d.name);
+    b.onclick=()=>{S.active.has(d.pid)?S.active.delete(d.pid):S.active.add(d.pid);b.classList.toggle("on");buildTiles();};
+    box.appendChild(b);
+  });
+  if(!list.length)box.appendChild(el("span","mut","O carro não indicou parâmetros conhecidos."));
+  buildTiles();
+}
+function tileFor(id,name,unit){
+  const t=el("div","tile");t.id="t-"+id;
+  t.appendChild(el("div","lbl",name));
+  const v=el("div","val");v.appendChild(el("span","v","--"));v.appendChild(el("small","",unit));t.appendChild(v);
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.setAttribute("class","spark");svg.setAttribute("viewBox","0 0 100 24");svg.setAttribute("preserveAspectRatio","none");
+  svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg","polyline"));t.appendChild(svg);
+  return t;
+}
+function buildTiles(){
+  const g=$("#tiles");g.textContent="";
+  PIDS.filter(d=>S.active.has(d.pid)).forEach(d=>g.appendChild(tileFor(d.pid,d.name,d.unit)));
+  if(S.active.has("0B")&&S.active.has("33")||S.active.has("0B")&&S.supported.includes(0x33))
+    g.appendChild(tileFor("boost","Turbo (relativa)","bar"));
+}
+function setVal(id,v,dp){
+  S.vals[id]=v;
+  const h=S.hist[id]=(S.hist[id]||[]);h.push(v);if(h.length>60)h.shift();
+  const t=$("#t-"+id);if(!t)return;
+  t.querySelector(".v").textContent=v.toFixed(dp);
+  const mn=Math.min(...h),mx=Math.max(...h),r=(mx-mn)||1;
+  t.querySelector("polyline").setAttribute("points",h.map((y,i)=>(i*100/Math.max(h.length-1,1)).toFixed(1)+","+(22-(y-mn)/r*20).toFixed(1)).join(" "));
+}
+async function liveLoop(){
+  let n=0;S.t0=Date.now();S.rows=[];
+  while(S.live&&S.connected){
+    const ids=[...S.active];if(S.supported.includes(0x33)&&S.active.has("0B")&&!ids.includes("33"))ids.push("33");
+    for(const pid of ids){
+      if(!S.live)break;
+      const d=BY[pid];if(n%d.every)continue;
+      try{const v=decodePid(await send("01"+pid),d);if(v!==null)setVal(pid,v,d.dp);}
+      catch(e){if(!S.connected){S.live=false;break;}}
+    }
+    if(S.vals["0B"]!=null&&S.vals["33"]!=null)setVal("boost",(S.vals["0B"]-S.vals["33"])/100,2);
+    const row={t:((Date.now()-S.t0)/1000).toFixed(1)};ids.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
+    S.rows.push({ids,row});if(S.rows.length>5000)S.rows.shift();
+    n++;await sleep(20);
+  }
+  $("#btnLive").textContent="Iniciar";$("#btnCsv").disabled=!S.rows.length;
+}
+function stopLive(){S.live=false;}
+function csvText(){
+  const ids=[...new Set(S.rows.flatMap(r=>r.ids))];
+  const head=["tempo_s",...ids.map(p=>BY[p].name+" ("+BY[p].unit+")")];
+  return [head.join(";"),...S.rows.map(r=>[r.row.t,...ids.map(p=>r.row[p]===undefined||r.row[p]===""?"":String(Number(r.row[p]).toFixed(BY[p].dp)).replace(".",","))].join(";"))].join("\n");
+}
+
+/* ---------- Avarias ---------- */
+function renderDtcGroup(card,title,list,tag){
+  const h=el("h2","",title);if(tag)h.appendChild(el("span","tag",tag));card.appendChild(h);
+  if(!list.length){card.appendChild(el("p","mut","Nenhum código."));return;}
+  const veh=encodeURIComponent($("#vehicle").value||"");
+  list.forEach(c=>{
+    const d=el("div","dtc");d.appendChild(el("b","",c));d.appendChild(el("div","",describeDtc(c)));
+    const a=el("a","","Pesquisar este código");a.href="https://www.google.com/search?q="+c+"+"+veh;a.target="_blank";a.rel="noopener";
+    d.appendChild(a);card.appendChild(d);
+  });
+}
+async function readDtcs(){
+  const card=$("#dtcOut");card.style.display="block";card.textContent="A ler...";
+  try{
+    const conf=decodeDtcs(await send("03",8000),"43");
+    const pend=decodeDtcs(await send("07",8000),"47");
+    const perm=decodeDtcs(await send("0A",8000).catch(()=>"NO DATA"),"4A");
+    card.textContent="";
+    renderDtcGroup(card,"Confirmados",conf,conf.length?"ativos":"");
+    renderDtcGroup(card,"Pendentes",pend,"");
+    renderDtcGroup(card,"Permanentes",perm,"");
+    const raw=await send("0101").catch(()=>"");const r=decodeReadiness(raw);
+    if(r)card.appendChild(el("p","mut","Luz de avaria (MIL): "+(r.mil?"acesa":"apagada")+" · "+r.count+" código(s) confirmado(s) na centralina do motor."));
+  }catch(e){card.textContent="Erro: "+e.message;}
+}
+async function readFreeze(){
+  const card=$("#dtcOut");card.style.display="block";card.textContent="A ler...";
+  try{
+    const raw=await send("020200",6000);
+    const ps=payloads(raw,"420200");card.textContent="";card.appendChild(el("h2","","Dados congelados"));
+    if(!ps.length){card.appendChild(el("p","mut","O carro não tem dados congelados guardados."));return;}
+    const w=ps[0].slice(6,10);
+    if(w&&w.length===4&&w!=="0000"){const c=dtcFromWord(w);card.appendChild(el("p","","Código que os gerou: "+c+" · "+describeDtc(c)));}
+    for(const pid of ["04","05","0B","0C","0D","0F"]){
+      const d=BY[pid];const r=await send("02"+pid+"00",5000).catch(()=>"");const v=decodePid(r,d,"42");
+      if(v!==null){const k=el("div","kv");k.appendChild(el("span","",d.name));k.appendChild(el("b","",v.toFixed(d.dp)+" "+d.unit));card.appendChild(k);}
+    }
+  }catch(e){card.textContent="Erro: "+e.message;}
+}
+async function clearDtcs(){
+  const ok=await confirmBox("Apagar avarias?","Isto apaga os códigos e os dados congelados e reinicia os monitores de emissões. Não resolve a causa e pode ser preciso conduzir uns dias até os monitores voltarem a ficar prontos. Faz isto com o motor desligado e a ignição ligada.","Apagar");
+  if(!ok)return;
+  const card=$("#dtcOut");card.style.display="block";
+  try{const r=await send("04",8000);card.textContent=payloads(r,"44").length?"Avarias apagadas. Volta a ler para confirmar.":"O carro não confirmou o pedido: "+r.replace(/[\r\n]+/g," ").trim();}
+  catch(e){card.textContent="Erro: "+e.message;}
+}
+
+/* ---------- Info ---------- */
+async function readInfo(){
+  const out=$("#infoOut");out.textContent="A ler...";
+  try{
+    const kv=(k,v)=>{const d=el("div","kv");d.appendChild(el("span","",k));const b=el("b","",v);d.appendChild(b);return d;};
+    const vin=decodeVin(await send("0902",10000).catch(()=>""));
+    const volt=(await send("ATRV").catch(()=>"?")).replace(/[\r\n]+/g," ").trim();
+    const rd=decodeReadiness(await send("0101").catch(()=>""));
+    out.textContent="";
+    out.appendChild(kv("VIN",vin||"não disponível"));
+    out.appendChild(kv("Tensão da bateria",volt));
+    if(rd){
+      out.appendChild(kv("Luz de avaria",rd.mil?"acesa":"apagada"));
+      out.appendChild(kv("Motor",rd.diesel?"diesel":"gasolina"));
+      out.appendChild(el("h2","","Monitores de emissões")).style.marginTop="12px";
+      rd.items.forEach(i=>{const d=kv(i.name,i.ok?"pronto":"incompleto");d.lastChild.className=i.ok?"ok":"inc";out.appendChild(d);});
+    }
+  }catch(e){out.textContent="Erro: "+e.message;}
+}
+
+/* ---------- Arranque ---------- */
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("act",x===b));
+  document.querySelectorAll("section").forEach(s=>s.classList.toggle("act",s.id==="s-"+b.dataset.t));
+  window.scrollTo(0,0);
+});
+$("#btnConnect").onclick=()=>doConnect(false);
+$("#btnSim").onclick=()=>doConnect(true);
+$("#btnDisc").onclick=doDisconnect;
+$("#btnLive").onclick=()=>{
+  if(S.live){stopLive();return;}
+  S.live=true;$("#btnLive").textContent="Parar";$("#btnCsv").disabled=true;liveLoop();
+};
+$("#btnCsv").onclick=async()=>{
+  const box=$("#csvBox");box.value=csvText();box.style.display="block";box.select();
+  try{await navigator.clipboard.writeText(box.value);$("#btnCsv").textContent="Copiado";setTimeout(()=>$("#btnCsv").textContent="Copiar CSV",1500);}catch(e){}
+};
+$("#btnDtc").onclick=readDtcs;$("#btnFreeze").onclick=readFreeze;$("#btnClear").onclick=clearDtcs;$("#btnInfo").onclick=readInfo;
+$("#btnSend").onclick=async()=>{
+  const c=$("#cmd").value.trim();if(!c)return;
+  try{await send(c.toUpperCase(),10000);}catch(e){logLine("!",e.message);}
+};
+$("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("#btnSend").click();});
+$("#btnLogClear").onclick=()=>{$("#log").textContent="";};
+$("#btnLogCopy").onclick=async()=>{try{await navigator.clipboard.writeText($("#log").textContent);$("#btnLogCopy").textContent="Copiado";setTimeout(()=>$("#btnLogCopy").textContent="Copiar registo",1500);}catch(e){}};
+try{const v=localStorage.getItem("obd-vehicle");if(v)$("#vehicle").value=v;}catch(e){}
+$("#vehicle").addEventListener("change",()=>{try{localStorage.setItem("obd-vehicle",$("#vehicle").value);}catch(e){}});
+
+(function check(){
+  const b=$("#banner");let msg="";
+  if(!navigator.bluetooth)msg="Este browser não tem Web Bluetooth. No iPhone abre esta página no Bluefy. O modo simulador funciona em qualquer browser.";
+  else{
+    try{const fp=document.featurePolicy||document.permissionsPolicy;if(fp&&fp.allowsFeature&&!fp.allowsFeature("bluetooth"))msg="Esta página está embebida e o Bluetooth está bloqueado. Abre-a diretamente no Bluefy.";}catch(e){}
+  }
+  if(!msg&&window.top!==window)msg="Esta página está dentro de outra. Se o Bluetooth falhar, abre-a diretamente no Bluefy.";
+  if(msg){b.textContent=msg;b.style.display="block";}
+})();
+setConn(false);
+</script>
+</body>
+</html>
