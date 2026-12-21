@@ -362,7 +362,7 @@ async function probeChannels(all){
     for(const mode of modes){
       for(const cmd of ["ATI\r","ATZ\r"]){
         S.lastNotifier=null;S.rxBuf="";
-        logLine("?","sonda "+w.c.uuid.slice(4,8)+" "+mode+" "+JSON.stringify(cmd));
+        logLine("?","sonda "+w.c.uuid+" "+mode+" "+JSON.stringify(cmd));
         try{await bleWriteTo(w.c,mode,cmd);}catch(e){logLine("!","escrita: "+errText(e));continue;}
         for(let i=0;i<10&&!S.lastNotifier;i++)await sleep(100);
         if(S.lastNotifier)return {tx:w.c,rx:S.lastNotifier,mode};
@@ -388,28 +388,36 @@ async function connectBle(){
     const chars=await s.getCharacteristics();
     for(const c of chars){
       all.push({s,c});
-      logLine("i","  "+s.uuid.slice(4,8)+"/"+c.uuid.slice(4,8)+" "+Object.keys(c.properties).filter(k=>c.properties[k]).join(","));
+      logLine("i","  "+s.uuid+"/"+c.uuid+" "+Object.keys(c.properties).filter(k=>c.properties[k]).join(","));
     }
+  }
+  S.step="ler a identificação do adaptador";
+  for(const x of all){
+    if(!x.c.properties.read||!/180a/i.test(x.s.uuid))continue;
+    try{
+      const dv=await x.c.readValue(),v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);
+      logLine("i","  info "+x.c.uuid+": "+JSON.stringify(new TextDecoder().decode(v))+" hex "+[...v].map(hex2).join(" "));
+    }catch(e){logLine("!","ler "+x.c.uuid+": "+errText(e));}
   }
   S.step="ativar notificações";S.rx=null;S.lastNotifier=null;
   const handler=e=>{
     const dv=e.target.value,v=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength);
     const txt=new TextDecoder().decode(v);
-    logLine("<*",e.target.uuid.slice(4,8)+" hex "+[...v].map(hex2).join(" ")+" | "+JSON.stringify(txt));
+    logLine("<*",e.target.uuid+" hex "+[...v].map(hex2).join(" ")+" | "+JSON.stringify(txt));
     S.lastNotifier=e.target;
     if(!S.rx||e.target===S.rx)onData(txt);
   };
   for(const x of all){
     if(!(x.c.properties.notify||x.c.properties.indicate))continue;
     try{await x.c.startNotifications();x.c.addEventListener("characteristicvaluechanged",handler);}
-    catch(e){logLine("!","notificações "+x.c.uuid.slice(4,8)+": "+errText(e));}
+    catch(e){logLine("!","notificações "+x.c.uuid+": "+errText(e));}
   }
   await sleep(500);
   S.step="testar os canais";setStatus("A testar os canais do adaptador...");
   const found=await probeChannels(all);
   if(!found)throw new Error("O adaptador não respondeu a comandos AT em nenhum canal (pode usar um protocolo próprio da Carista). Vê a Consola.");
   S.tx=found.tx;S.rx=found.rx;S.txMode=found.mode;
-  logLine("i","Canal escolhido: escrita "+found.tx.uuid.slice(4,8)+" ("+found.mode+"), leitura "+found.rx.uuid.slice(4,8));
+  logLine("i","Canal escolhido: escrita "+found.tx.uuid+" ("+found.mode+"), leitura "+found.rx.uuid);
   S.write=bleWrite;
 }
 
