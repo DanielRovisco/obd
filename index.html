@@ -51,7 +51,7 @@ textarea{font:12px ui-monospace,Menlo,monospace;min-height:120px}
 </style>
 </head>
 <body>
-<header><h1>OBD Carista <small style="font-weight:400;color:var(--mut);font-size:12px">v4</small></h1><span class="pill" id="pill">desligado</span></header>
+<header><h1>OBD Carista <small style="font-weight:400;color:var(--mut);font-size:12px">v5</small></h1><span class="pill" id="pill">desligado</span></header>
 <main>
 <div class="banner" id="banner"></div>
 
@@ -152,6 +152,7 @@ PIDS.forEach(d=>{d.every=["33","46","5C","42"].includes(d.pid)?10:1;});
 const BY=Object.fromEntries(PIDS.map(d=>[d.pid,d]));
 
 const DTC_DB={
+P2014:"Sensor de posição dos flaps do coletor de admissão (banco 1): circuito",P2015:"Sensor de posição dos flaps do coletor de admissão (banco 1): desempenho",P2016:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal baixo",P2017:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal alto",P2018:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal intermitente",
 P0016:"Correlação cambota/árvore de cames (banco 1, sensor A)",P0045:"Circuito do solenoide de controlo do turbo",
 P0087:"Pressão do rail de combustível demasiado baixa",P0088:"Pressão do rail de combustível demasiado alta",P0089:"Regulador de pressão de combustível: desempenho",
 P0100:"Circuito do medidor de massa de ar (MAF)",P0101:"MAF fora do intervalo ou com desempenho incorreto",P0102:"MAF: sinal baixo",P0103:"MAF: sinal alto",
@@ -496,8 +497,7 @@ function tileFor(id,name,unit){
 function buildTiles(){
   const g=$("#tiles");g.textContent="";
   PIDS.filter(d=>S.active.has(d.pid)).forEach(d=>g.appendChild(tileFor(d.pid,d.name,d.unit)));
-  if(S.active.has("0B")&&S.active.has("33")||S.active.has("0B")&&S.supported.includes(0x33))
-    g.appendChild(tileFor("boost","Turbo (relativa)","bar"));
+  if(S.active.has("0B"))g.appendChild(tileFor("boost","Turbo (relativa)","bar"));
 }
 function setVal(id,v,dp){
   S.vals[id]=v;
@@ -517,7 +517,7 @@ async function liveLoop(){
       try{const v=decodePid(await send("01"+pid),d);if(v!==null)setVal(pid,v,d.dp);}
       catch(e){if(!S.connected){S.live=false;break;}}
     }
-    if(S.vals["0B"]!=null&&S.vals["33"]!=null)setVal("boost",(S.vals["0B"]-S.vals["33"])/100,2);
+    if(S.vals["0B"]!=null)setVal("boost",(S.vals["0B"]-(S.vals["33"]!=null?S.vals["33"]:101.3))/100,2);
     const row={t:((Date.now()-S.t0)/1000).toFixed(1)};ids.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
     S.rows.push({ids,row});if(S.rows.length>5000)S.rows.shift();
     n++;await sleep(20);
