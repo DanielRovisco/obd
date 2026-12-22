@@ -41,10 +41,38 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .tile .lbl{font-size:12px;color:var(--mut)}
 .tile .val{font-size:32px;font-weight:300;font-variant-numeric:tabular-nums;line-height:1.25;white-space:nowrap}
 .tile .val small{font-size:13px;color:var(--mut);margin-left:4px;font-weight:400}
-.spark{display:block;width:100%;height:24px}.spark polyline{fill:none;stroke:var(--ac);stroke-width:1.5;vector-effect:non-scaling-stroke}
-.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.chip{min-height:44px;padding:0 14px;font-size:13px;border-radius:99px}
-.chip.on{border-color:var(--ac);color:var(--ac)}
+.spark{display:block;width:100%;height:24px;margin:2px 0 4px}.spark polyline{fill:none;stroke:var(--ac);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.dial{position:relative;max-width:290px;margin:0 auto 8px}
+.dial svg{display:block;width:100%}
+.dial path{fill:none;stroke-width:7;stroke-linecap:round}.dial .trk{stroke:var(--line)}
+.dial .arc{stroke:var(--ac);transition:stroke-dashoffset .18s linear}
+.dial .ctr{position:absolute;inset:22% 0 0;text-align:center}
+.spd{font-size:clamp(56px,21vw,80px);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.dial .u{font-size:13px;color:var(--mut)}
+.dial .rpm{margin-top:14px;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}.dial .rpm b{font-size:22px;font-weight:400;color:var(--tx)}
+.tile[data-id]{cursor:pointer;transition:border-color .16s}
+.tile .mm{display:flex;justify-content:space-between;gap:6px;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.tile .lbl{display:flex;justify-content:space-between;gap:6px}
+.tile .fav{width:14px;height:14px;flex:none;color:var(--ac)}
+.tile .sub{font-size:12px;color:var(--mut)}
+.tile .raw{font:12px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;margin-top:6px}
+.calc{font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:99px;padding:0 6px;margin-left:4px;white-space:nowrap}
+.sheet{position:fixed;inset:0;z-index:20;background:var(--bg);overflow:auto;padding:calc(12px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left))}
+[hidden]{display:none!important}
+.sheetin{max-width:680px;margin:0 auto}
+.shd{display:flex;align-items:center;gap:12px}.shd h2{flex:1;margin:0;font-size:17px}
+.shd button,#driveClose{min-width:48px;padding:0;display:flex;align-items:center;justify-content:center}
+.big{font-size:72px;font-weight:300;font-variant-numeric:tabular-nums;line-height:1.1;margin:16px 0}.big small{font-size:18px;color:var(--mut);margin-left:8px}
+.chart{position:relative;background:var(--surf);border:1px solid var(--line);border-radius:20px;padding:28px 12px}
+.chart svg{display:block;width:100%;height:36vh}.chart polyline{fill:none;stroke:var(--ac);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.ymax,.ymin{position:absolute;right:14px;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}.ymax{top:8px}.ymin{bottom:8px}
+#drive{position:fixed;top:0;left:0;z-index:25;background:var(--bg);transform-origin:0 0}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;width:100%;height:100%;gap:1px;background:var(--line)}
+.dcell{position:relative;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;overflow:hidden}
+.dcell .dv{font-weight:300;font-variant-numeric:tabular-nums;line-height:1;font-size:var(--fs,64px);white-space:nowrap}
+.dcell .dl{position:relative;min-height:44px;display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mut)}
+.dcell select{position:absolute;inset:0;opacity:0;padding:0;min-height:44px}
+#driveClose{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border-radius:99px;width:48px;height:48px}
 .dtc{border-top:1px solid var(--line);padding:12px 0}
 .dtc b{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
 a{color:var(--ac)}.dtc a{display:inline-flex;align-items:center;min-height:44px;font-size:14px}
@@ -72,13 +100,18 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
     <div class="row"><button class="pri" id="btnConnect">Ligar por Bluetooth</button></div>
     <div class="row"><button id="btnSim">Modo simulador</button></div>
   </div>
-  <p id="statusBox" class="mut">Ainda sem ligação.</p>
+  <p id="statusBox" class="mut" role="status">Ainda sem ligação.</p>
+  <div class="dial" id="dial">
+    <svg viewBox="0 0 200 172" aria-hidden="true"><path class="trk" d="M36.4 163.6A90 90 0 1 1 163.6 163.6"/><path class="arc" id="arc" d="M36.4 163.6A90 90 0 1 1 163.6 163.6"/></svg>
+    <div class="ctr"><div class="spd" id="dSpd">--</div><div class="u">km/h</div><div class="rpm"><b id="dRpm">--</b> rpm</div></div>
+  </div>
+  <div class="grid" id="keys"></div>
+  <div class="row"><button id="btnLive" disabled>Iniciar leitura</button><button class="pri" id="btnDrive" disabled>Modo condução</button></div>
 </section>
 
 <section id="s-dados">
-  <div class="row" style="margin:0 0 12px"><button class="pri" id="btnLive" disabled>Iniciar</button></div>
-  <div class="chips" id="chips" style="margin:0 0 12px"></div>
-  <div class="grid" id="tiles"></div>
+  <p class="mut" id="dataHint">Liga o carro para ver os parâmetros que ele suporta.</p>
+  <div id="groups"></div>
 </section>
 
 <section id="s-diag">
@@ -135,6 +168,19 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
   <button data-t="diag"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></svg>Diagnóstico</button>
   <button data-t="mais"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="2.5"/></svg>Mais</button>
 </nav>
+<div id="sheet" class="sheet" hidden>
+  <div class="sheetin">
+    <div class="shd"><h2 id="shName"></h2><button id="shClose" aria-label="Fechar"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="big"><span id="shVal">--</span><small id="shUnit"></small></div>
+    <div class="chart"><span class="ymax" id="shMax"></span><svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true"><polyline id="shLine"/></svg><span class="ymin" id="shMin"></span></div>
+    <p class="mut" id="shSpan"></p>
+    <div class="row"><button id="shFav">Fixar nos favoritos</button></div>
+  </div>
+</div>
+<div id="drive" hidden>
+  <div class="dgrid" id="dgrid"></div>
+  <button id="driveClose" aria-label="Sair do modo condução"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
 <div id="modal"><div class="box"><h2 id="mTitle"></h2><p id="mText"></p><div class="row"><button id="mNo">Cancelar</button><button class="dng" id="mYes">Confirmar</button></div></div></div>
 
 <script>
@@ -232,6 +278,12 @@ const CBY=Object.fromEntries(COMPOSITES.map(c=>[c.pid,c]));
 /* Lista única de leituras: PIDs simples e sensores dos compostos */
 const SIGNALS=[...PIDS.map(d=>({id:d.pid,pid:d.pid,name:d.name,unit:d.unit,dp:d.dp,group:d.group})),...COMPOSITES.flatMap(c=>c.signals)];
 const SIG=Object.fromEntries(SIGNALS.map(s=>[s.id,s]));
+
+/* Valores calculados a partir de leituras reais. needs = PIDs obrigatórios; opt = usados se existirem */
+const CALC=[
+ {id:"boost",name:"Turbo relativo",unit:"bar",dp:2,group:"Ar e Turbo",needs:["0B"],opt:["33"],
+  fn:v=>v["0B"]==null?null:(v["0B"]-(v["33"]!=null?v["33"]:101.3))/100}
+];
 
 /* Valores dos compostos no simulador */
 const SIMC={
@@ -433,25 +485,44 @@ function errText(e){
   return [e.name,e.message,e.code!=null?("código "+e.code):""].filter(Boolean).join(": ")||String(e);
 }
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
-  supported:[],avail:[],raw:[],rawHex:{},active:new Set(["0C","0D","05","04","0B","0F","42"]),vals:{},hist:{},live:false,rows:[],t0:0,simT0:0,wake:null,tab:"painel"};
+  supported:[],avail:[],raw:[],rawHex:{},vals:{},hist:{},mm:{},live:false,loop:0,rows:[],t0:0,simT0:0,wake:null,tab:"painel",
+  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"]};
 
+/* ---------- Guardar no telemóvel ---------- */
+const load=(k,def)=>{try{const v=localStorage.getItem(k);return v==null?def:JSON.parse(v);}catch(e){return def;}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}};
+
+/* ---------- Registo ---------- */
+const LOG=[],CONNLOG=[];let logDirty=false;
 function logLine(dir,txt){
-  const pre=$("#log");pre.textContent+=dir+" "+txt+"\n";
-  const l=pre.textContent.split("\n");if(l.length>400)pre.textContent=l.slice(-300).join("\n");
-  pre.scrollTop=pre.scrollHeight;
-  const p2=$("#log2");p2.textContent=pre.textContent;p2.scrollTop=p2.scrollHeight;
+  const l=dir+" "+txt;
+  LOG.push(l);if(LOG.length>400)LOG.splice(0,100);
+  if(!S.connected||!S.ready){CONNLOG.push(l);if(CONNLOG.length>400)CONNLOG.splice(0,100);}
+  logDirty=true;scheduleLog();
+}
+let logTimer=0;
+function scheduleLog(){
+  if(logTimer||S.tab!=="mais")return;
+  logTimer=setTimeout(()=>{logTimer=0;renderLog();},200);
+}
+function renderLog(){
+  if(!logDirty)return;logDirty=false;
+  for(const [id,a] of [["log",LOG],["log2",CONNLOG]]){const p=$("#"+id);p.textContent=a.join("\n");p.scrollTop=p.scrollHeight;}
 }
 function setStatus(msg,kind){
-  const b=$("#statusBox");b.textContent=msg;b.className=kind==="bad"?"":"mut";b.style.color=kind==="bad"?"var(--bad)":"";
+  const b=$("#statusBox");b.textContent=msg;b.style.color=kind==="bad"?"var(--bad)":"";
 }
 function setConn(on){
-  S.connected=on;
+  S.connected=on;if(!on)S.ready=false;
   $("#pill").textContent=on?(S.sim?"simulador":"ligado"):"desligado";
   $("#pill").className="pill"+(on?" on":"");
-  ["btnLive","btnDtc","btnFreeze","btnMon","btnClear","btnInfo","btnSend","btnDisc"].forEach(i=>$("#"+i).disabled=!on);
+  ["btnLive","btnDrive","btnDtc","btnFreeze","btnMon","btnClear","btnInfo","btnSend","btnDisc"].forEach(i=>$("#"+i).disabled=!on);
   $("#btnConnect").disabled=on;$("#btnSim").disabled=on;
   $("#connectCard").style.display=on?"none":"";
-  if(!on)$("#connInfo").textContent="Sem ligação. Liga no separador Painel.";
+  if(!on){
+    $("#connInfo").textContent="Sem ligação. Liga no separador Painel.";
+    S.vals={};refreshAll();closeSheet();closeDrive();
+  }
 }
 function confirmBox(title,text,ok){
   return new Promise(res=>{
@@ -584,21 +655,22 @@ async function initElm(){
 
 async function doConnect(sim){
   try{
-    S.sim=!!sim;S.vals={};S.hist={};S.rows=[];
+    S.sim=!!sim;S.vals={};S.hist={};S.mm={};S.rows=[];S.rawHex={};CONNLOG.length=0;S.ready=false;
     if(sim){
       S.simT0=Date.now();simReset();
       S.write=async s=>{const cmd=s.replace(/\r/g,"").trim();setTimeout(()=>onData(simRespond(cmd,(Date.now()-S.simT0)/1000)+"\r\r>"),35);};
     }else await connectBle();
     S.connected=true;
     const info=await initElm();
-    await findSignals();setConn(true);buildChips();
-    $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+" · Protocolo "+info.proto+" · "+S.supported.length+" PIDs declarados pelo carro.";
-    setStatus("Ligado.");
-    try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}
+    await findSignals();
+    setConn(true);S.ready=true;buildViews();
+    $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+", protocolo "+info.proto+", "+S.supported.length+" PIDs declarados pelo carro.";
+    setStatus("");
+    wakeOn();startLive();
   }catch(e){
     S.connected=false;setConn(false);
     try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(_){}
-    setStatus("Falhou ao "+(S.step||"ligar")+": "+errText(e)+". Em Mais, na consola, tens o registo para enviar.","bad");
+    setStatus("Falhou ao "+(S.step||"ligar")+": "+errText(e)+". Em Mais tens o registo para enviar.","bad");
     logLine("!","["+(S.step||"?")+"] "+errText(e));
   }
 }
@@ -606,14 +678,16 @@ function doDisconnect(){
   stopLive();
   try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(e){}
   try{if(S.wake)S.wake.release();}catch(e){}
-  S.connected=false;setConn(false);setStatus("Desligado.");
+  S.wake=null;S.connected=false;setConn(false);setStatus("Desligado.");
 }
+async function wakeOn(){try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.connected)wakeOn();});
 
-/* ---------- Direto ---------- */
+/* ---------- Leituras ---------- */
 const hasPid=pid=>S.supported.includes(parseInt(pid,16));
 /* Que leituras existem neste carro: nos compostos, o byte A diz que sensores estão presentes */
 async function findSignals(){
-  const ids=PIDS.filter(d=>hasPid(d.pid)).map(d=>d.id||d.pid);
+  const ids=PIDS.filter(d=>hasPid(d.pid)).map(d=>d.pid);
   S.raw=[];
   for(const c of COMPOSITES){
     if(!hasPid(c.pid))continue;
@@ -623,82 +697,237 @@ async function findSignals(){
   }
   S.avail=ids;
 }
-function buildChips(){
-  const box=$("#chips");box.textContent="";
-  S.active=new Set([...S.active].filter(p=>S.avail.includes(p)));
-  if(!S.active.size)S.avail.slice(0,6).forEach(p=>S.active.add(p));
-  S.avail.forEach(id=>{
-    const b=el("button","chip"+(S.active.has(id)?" on":""),SIG[id].name);
-    b.onclick=()=>{S.active.has(id)?S.active.delete(id):S.active.add(id);b.classList.toggle("on");buildTiles();};
-    box.appendChild(b);
-  });
-  if(!S.avail.length)box.appendChild(el("span","mut","O carro não indicou parâmetros conhecidos."));
-  buildTiles();
+/* Descrição de uma leitura: real, calculada, bateria ou PID em bruto */
+function meta(id){
+  if(SIG[id])return Object.assign({needs:[SIG[id].pid]},SIG[id]);
+  const c=CALC.find(x=>x.id===id);
+  if(c)return Object.assign({calc:true},c,{needs:[...c.needs,...(c.opt||[]).filter(hasPid)]});
+  if(id==="batt")return {id,name:"Bateria",unit:"V",dp:1,group:"Elétrico",needs:[hasPid("42")?"42":"ATRV"]};
+  if(id.startsWith("raw")){const pid=id.slice(3);return {id,name:CBY[pid].name+" (PID "+pid+")",unit:"",dp:0,group:CBY[pid].signals[0].group,needs:[pid],raw:pid};}
+  return null;
 }
-function tileFor(id,name,unit){
-  const t=el("div","tile");t.id="t-"+id;
-  t.appendChild(el("div","lbl",name));
-  const v=el("div","val");v.appendChild(el("span","v","--"));v.appendChild(el("small","",unit));t.appendChild(v);
-  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
-  svg.setAttribute("class","spark");svg.setAttribute("viewBox","0 0 100 24");svg.setAttribute("preserveAspectRatio","none");
-  svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg","polyline"));t.appendChild(svg);
+function availIds(){
+  const out=[...S.avail];
+  CALC.forEach(c=>{if(c.needs.every(hasPid))out.push(c.id);});
+  if(!hasPid("42"))out.push("batt");
+  S.raw.forEach(p=>out.push("raw"+p));
+  return out;
+}
+const isAvail=id=>id==="batt"||availIds().includes(id);
+function fmt(id,v){
+  if(v==null)return "--";
+  const d=meta(id);
+  if(d.labels)return d.labels[v];
+  return v.toFixed(d.dp).replace(".",",");
+}
+
+/* ---------- Ecrãs ---------- */
+const KEYS=[["05","Líquido"],["5C","Óleo"],["boost","Turbo"],["batt","Bateria"]];
+const SVGNS="http://www.w3.org/2000/svg";
+const PIN='<svg class="ic fav" viewBox="0 0 24 24" aria-label="favorito"><path d="M12 4l2.4 5 5.6.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.6-.8z"/></svg>';
+/* A bateria do painel usa a tensão do módulo (PID 42) ou o ATRV do adaptador */
+const keyId=id=>id==="batt"&&hasPid("42")?"42":id;
+function tile(id,label,opts){
+  const d=meta(id),t=el("div","tile");t.dataset.id=id;t.setAttribute("role","button");t.tabIndex=0;
+  const l=el("div","lbl");const n=el("span","",label||d.name);if(d.calc)n.appendChild(el("span","calc","calc."));l.appendChild(n);
+  if(opts&&opts.pin&&S.fav.includes(id))l.insertAdjacentHTML("beforeend",PIN);
+  t.appendChild(l);
+  if(d.raw){t.appendChild(el("div","raw",S.rawHex[d.raw]||"--"));t.appendChild(el("div","sub","não descodificado"));return t;}
+  const v=el("div","val");v.appendChild(el("span","v","--"));v.appendChild(el("small","",d.unit));t.appendChild(v);
+  if(!opts||!opts.plain){
+    const svg=document.createElementNS(SVGNS,"svg");svg.setAttribute("class","spark");svg.setAttribute("viewBox","0 0 100 24");svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("aria-hidden","true");
+    svg.appendChild(document.createElementNS(SVGNS,"polyline"));t.appendChild(svg);
+    const mm=el("div","mm");mm.appendChild(el("span","mn","mín --"));mm.appendChild(el("span","mx","máx --"));t.appendChild(mm);
+  }
+  const open=()=>openSheet(id);t.onclick=open;t.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}};
   return t;
 }
-function buildTiles(){
-  const g=$("#tiles");g.textContent="";
-  SIGNALS.filter(d=>S.active.has(d.id)).forEach(d=>g.appendChild(tileFor(d.id,d.name,d.unit)));
-  if(S.active.has("0B"))g.appendChild(tileFor("boost","Turbo relativo (calc.)","bar"));
-  S.raw.forEach(pid=>{
-    const t=el("div","tile");t.appendChild(el("div","lbl",CBY[pid].name+" (PID "+pid+")"));
-    t.appendChild(el("div","mut",S.rawHex[pid]?S.rawHex[pid]+" · não descodificado":"--"));g.appendChild(t);
+function buildKeys(){
+  const g=$("#keys");g.textContent="";
+  KEYS.forEach(([k,label])=>{
+    const id=keyId(k);
+    if(!S.connected||!isAvail(id)){
+      const t=el("div","tile");t.appendChild(el("div","lbl",label));
+      const v=el("div","val");v.appendChild(el("span","v","--"));t.appendChild(v);
+      if(S.connected)t.appendChild(el("div","sub","não suportado"));
+      g.appendChild(t);
+    }else g.appendChild(tile(id,label,{plain:true}));
   });
 }
-const byId=id=>document.getElementById(id);
-function fmt(id,v){
-  const d=SIG[id];
-  if(v==null)return "--";
-  if(d&&d.labels)return d.labels[v];
-  return v.toFixed(d?d.dp:2);
+function buildGroups(){
+  const box=$("#groups");box.textContent="";
+  $("#dataHint").textContent=S.connected?"Toca numa leitura para ver o gráfico e fixar nos favoritos.":"Liga o carro para ver os parâmetros que ele suporta.";
+  if(!S.connected)return;
+  const ids=availIds();
+  const add=(title,list)=>{
+    if(!list.length)return;
+    box.appendChild(el("h3","",title));
+    const g=el("div","grid");list.forEach(id=>g.appendChild(tile(id,null,{pin:true})));box.appendChild(g);
+  };
+  add("Favoritos",S.fav.filter(id=>ids.includes(id)));
+  GROUPS.forEach(n=>add(n,ids.filter(id=>!S.fav.includes(id)&&meta(id).group===n)));
+}
+function buildViews(){buildKeys();buildGroups();refreshAll();}
+function updateTile(t){
+  const id=t.dataset.id,d=meta(id);
+  if(d.raw){const r=t.querySelector(".raw");if(r)r.textContent=S.rawHex[d.raw]||"--";return;}
+  t.querySelector(".v").textContent=fmt(id,S.vals[id]);
+  const m=S.mm[id],mn=t.querySelector(".mn");
+  if(mn){mn.textContent="mín "+(m?fmt(id,m[0]):"--");t.querySelector(".mx").textContent="máx "+(m?fmt(id,m[1]):"--");}
+  const line=t.querySelector("polyline");
+  if(line)line.setAttribute("points",points((S.hist[id]||[]).slice(-60),100,24));
+}
+/* pontos de um gráfico: h = [[tempo, valor], ...] espaçados pelo tempo */
+function points(h,w,ht){
+  if(h.length<2)return "";
+  const ys=h.map(p=>p[1]),mn=Math.min(...ys),r=(Math.max(...ys)-mn)||1,t0=h[0][0],dt=(h[h.length-1][0]-t0)||1;
+  return h.map(p=>((p[0]-t0)/dt*w).toFixed(1)+","+(ht-2-(p[1]-mn)/r*(ht-4)).toFixed(1)).join(" ");
+}
+const ARC=424.2;/* comprimento do arco de 270° com raio 90 */
+function updateDial(){
+  const rpm=S.vals["0C"],v=S.vals["0D"];
+  $("#dSpd").textContent=v==null?"--":v.toFixed(0);
+  $("#dRpm").textContent=rpm==null?"--":rpm.toFixed(0);
+  $("#arc").style.strokeDasharray=ARC;
+  $("#arc").style.strokeDashoffset=ARC*(1-Math.min(Math.max((rpm||0)/6000,0),1));
+  $("#arc").style.opacity=rpm?1:0;
+}
+function show(id){
+  document.querySelectorAll('.tile[data-id="'+id+'"]').forEach(updateTile);
+  if(id==="0C"||id==="0D")updateDial();
+  if(S.sheet===id)updateSheet();
+  if(S.drive)updateDrive(id);
+}
+function refreshAll(){
+  document.querySelectorAll(".tile[data-id]").forEach(updateTile);
+  updateDial();if(!S.connected){buildKeys();buildGroups();}
 }
 function setVal(id,v){
-  if(v==null){delete S.vals[id];}else S.vals[id]=v;
-  const h=S.hist[id]=(S.hist[id]||[]);if(v!=null){h.push(v);if(h.length>60)h.shift();}
-  const t=byId("t-"+id);if(!t)return;
-  t.querySelector(".v").textContent=fmt(id,v);
-  if(!h.length)return;
-  const mn=Math.min(...h),mx=Math.max(...h),r=(mx-mn)||1;
-  t.querySelector("polyline").setAttribute("points",h.map((y,i)=>(i*100/Math.max(h.length-1,1)).toFixed(1)+","+(22-(y-mn)/r*20).toFixed(1)).join(" "));
+  if(v==null)delete S.vals[id];
+  else{
+    S.vals[id]=v;
+    const h=S.hist[id]=(S.hist[id]||[]);h.push([Date.now(),v]);if(h.length>600)h.shift();
+    const m=S.mm[id];S.mm[id]=m?[Math.min(m[0],v),Math.max(m[1],v)]:[v,v];
+  }
+  show(id);
 }
-/* Pede um PID e atualiza todas as leituras que vêm dele */
+
+/* ---------- Gráfico grande ---------- */
+function openSheet(id){
+  const d=meta(id);if(!d||d.raw)return;
+  S.sheet=id;$("#shName").textContent=d.name+(d.calc?" (calc.)":"");$("#shUnit").textContent=d.unit;
+  $("#shFav").textContent=S.fav.includes(id)?"Retirar dos favoritos":"Fixar nos favoritos";
+  $("#sheet").hidden=false;document.body.style.overflow="hidden";updateSheet();$("#shClose").focus();
+}
+function closeSheet(){S.sheet=null;const s=$("#sheet");if(s)s.hidden=true;document.body.style.overflow="";}
+function updateSheet(){
+  const id=S.sheet,h=S.hist[id]||[];
+  $("#shVal").textContent=fmt(id,S.vals[id]);
+  $("#shLine").setAttribute("points",points(h,100,50));
+  const ys=h.map(p=>p[1]);
+  $("#shMax").textContent=ys.length?"máx "+fmt(id,Math.max(...ys)):"";
+  $("#shMin").textContent=ys.length?"mín "+fmt(id,Math.min(...ys)):"";
+  $("#shSpan").textContent=h.length>1?"Últimos "+Math.round((h[h.length-1][0]-h[0][0])/1000)+" s":"À espera de leituras.";
+}
+function toggleFav(){
+  const id=S.sheet,i=S.fav.indexOf(id);
+  if(i<0)S.fav.push(id);else S.fav.splice(i,1);
+  save("obd-fav",S.fav);buildGroups();refreshAll();
+  $("#shFav").textContent=S.fav.includes(id)?"Retirar dos favoritos":"Fixar nos favoritos";
+}
+
+/* ---------- Modo condução ---------- */
+function driveList(){
+  const ids=availIds().filter(id=>!id.startsWith("raw"));
+  if(hasPid("42"))ids.push("batt");
+  return [...new Set(ids)];
+}
+function buildDrive(){
+  const g=$("#dgrid"),ids=driveList();g.textContent="";
+  const used=S.driveIds.map((id,i)=>ids.includes(id)?id:ids.filter(x=>!S.driveIds.includes(x))[i]||ids[0]);
+  used.forEach((id,i)=>{
+    const c=el("div","dcell");c.dataset.i=i;c.dataset.id=keyId(id);
+    c.appendChild(el("div","dv","--"));
+    const l=el("label","dl");const d=meta(keyId(id));
+    l.appendChild(el("span","",(id==="batt"?"Bateria":d.name)+(d.unit?" ("+d.unit+")":"")));
+    if(d.calc)l.appendChild(el("span","calc","calc."));
+    const sel=el("select");sel.setAttribute("aria-label","Escolher leitura");
+    ids.filter(x=>!(x==="42"&&ids.includes("batt"))).forEach(x=>{const o=el("option","",x==="batt"?"Bateria":meta(x).name);o.value=x;o.selected=x===id;sel.appendChild(o);});
+    sel.onchange=()=>{const list=used.slice();list[i]=sel.value;S.driveIds=list;save("obd-drive",list);buildDrive();};
+    l.appendChild(sel);c.appendChild(l);g.appendChild(c);
+    updateDriveCell(c);
+  });
+  sizeDrive();
+}
+function updateDriveCell(c){c.firstChild.textContent=fmt(c.dataset.id,S.vals[c.dataset.id]);}
+function updateDrive(id){document.querySelectorAll('.dcell[data-id="'+id+'"]').forEach(updateDriveCell);}
+/* O iPhone não deixa forçar a horizontal: em retrato, rodamos o ecrã nós */
+function sizeDrive(){
+  if(!S.drive)return;
+  const d=$("#drive"),W=window.innerWidth,H=window.innerHeight,rot=H>W,w=rot?H:W,h=rot?W:H;
+  d.style.width=w+"px";d.style.height=h+"px";
+  d.style.transform=rot?"translate("+W+"px,0) rotate(90deg)":"none";
+  d.style.setProperty("--fs",Math.floor(Math.min(h*0.28,w*0.13))+"px");
+}
+function openDrive(){
+  S.drive=true;$("#drive").hidden=false;document.body.style.overflow="hidden";buildDrive();
+  try{const r=document.documentElement.requestFullscreen;if(r)r.call(document.documentElement).catch(()=>{});}catch(e){}
+}
+function closeDrive(){
+  if(!S.drive)return;S.drive=false;$("#drive").hidden=true;document.body.style.overflow="";
+  try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}catch(e){}
+}
+window.addEventListener("resize",sizeDrive);
+
+/* ---------- Ciclo de leitura: pede só o que está no ecrã ---------- */
+function visibleIds(){
+  if(S.drive)return [...document.querySelectorAll(".dcell")].map(c=>c.dataset.id);
+  if(S.sheet)return [S.sheet];
+  if(S.tab==="painel")return ["0C","0D",...KEYS.map(k=>keyId(k[0]))].filter(isAvail);
+  if(S.tab==="dados")return [...document.querySelectorAll("#groups .tile[data-id]")].filter(t=>{const r=t.getBoundingClientRect();return r.bottom>0&&r.top<window.innerHeight;}).map(t=>t.dataset.id);
+  return [];
+}
 async function readPid(pid){
+  if(pid==="ATRV"){const r=await send("ATRV");const n=parseFloat(r.replace(",","."));setVal("batt",Number.isFinite(n)?n:null);return;}
   const raw=await send("01"+pid);
   if(BY[pid]){setVal(pid,decodePid(raw,BY[pid]));return;}
-  const r=decodeComposite(raw,CBY[pid]);
-  CBY[pid].signals.forEach(f=>{if(S.avail.includes(f.id))setVal(f.id,r&&r.values[f.id]!=null?r.values[f.id]:null);});
+  const def=CBY[pid],r=decodeComposite(raw,def);
+  if(S.raw.includes(pid)){S.rawHex[pid]=r?r.hex:null;show("raw"+pid);return;}
+  def.signals.forEach(f=>{if(S.avail.includes(f.id))setVal(f.id,r&&r.values[f.id]!=null?r.values[f.id]:null);});
 }
-async function liveLoop(){
-  let n=0;S.t0=Date.now();S.rows=[];
-  while(S.live&&S.connected){
-    const pids=[...new Set([...S.active].map(id=>SIG[id].pid))];
-    if(hasPid("33")&&S.active.has("0B")&&!pids.includes("33"))pids.push("33");
+async function liveLoop(run){
+  let n=0;const last={};
+  while(S.live&&S.connected&&run===S.loop){
+    const ids=[...new Set(visibleIds())];
+    const pids=[...new Set(ids.flatMap(id=>meta(id).needs))];
+    let asked=0;
     for(const pid of pids){
-      if(!S.live)break;
-      if(n%everyFor(pid))continue;
+      if(!S.live||run!==S.loop)break;
+      if(last[pid]!=null&&n-last[pid]<(pid==="ATRV"?10:everyFor(pid)))continue;
+      last[pid]=n;asked++;
       try{await readPid(pid);}
-      catch(e){if(!S.connected){S.live=false;break;}}
+      catch(e){if(!S.connected)break;if(BY[pid])setVal(pid,null);}
     }
-    if(S.vals["0B"]!=null)setVal("boost",(S.vals["0B"]-(S.vals["33"]!=null?S.vals["33"]:101.3))/100);
-    const ids=[...S.active],row={t:((Date.now()-S.t0)/1000).toFixed(1)};ids.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
-    S.rows.push({ids,row});if(S.rows.length>5000)S.rows.shift();
-    n++;await sleep(20);
+    CALC.forEach(c=>{if(ids.includes(c.id))setVal(c.id,c.fn(S.vals));});
+    if(asked){
+      const row={t:((Date.now()-S.t0)/1000).toFixed(1)},cols=ids.filter(i=>!i.startsWith("raw"));
+      cols.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
+      S.rows.push({ids:cols,row});if(S.rows.length>20000)S.rows.shift();
+      if(S.rows.length===1)$("#btnCsv").disabled=false;
+    }
+    n++;await sleep(asked?20:150);
   }
-  $("#btnLive").textContent="Iniciar";$("#btnCsv").disabled=!S.rows.length;
+  if(run===S.loop){S.live=false;$("#btnLive").textContent="Retomar leitura";}
 }
-function stopLive(){S.live=false;}
+function startLive(){
+  if(S.live||!S.connected)return;
+  S.live=true;if(!S.rows.length)S.t0=Date.now();$("#btnLive").textContent="Pausar leitura";liveLoop(++S.loop);
+}
+function stopLive(){S.live=false;S.loop++;$("#btnLive").textContent=S.connected?"Retomar leitura":"Iniciar leitura";}
 function csvText(){
   const ids=[...new Set(S.rows.flatMap(r=>r.ids))];
-  const head=["tempo_s",...ids.map(p=>SIG[p].name+(SIG[p].unit?" ("+SIG[p].unit+")":""))];
-  return [head.join(";"),...S.rows.map(r=>[r.row.t,...ids.map(p=>r.row[p]===undefined||r.row[p]===""?"":String(Number(r.row[p]).toFixed(SIG[p].dp)).replace(".",","))].join(";"))].join("\n");
+  const head=["tempo_s",...ids.map(p=>{const d=meta(p);return d.name+(d.unit?" ("+d.unit+")":"")+(d.calc?" calc.":"");})];
+  return [head.join(";"),...S.rows.map(r=>[r.row.t,...ids.map(p=>r.row[p]===undefined||r.row[p]===""?"":fmt(p,r.row[p]))].join(";"))].join("\n");
 }
 
 /* ---------- Avarias ---------- */
@@ -779,22 +1008,25 @@ async function readInfo(){
 /* ---------- Arranque ---------- */
 function showTab(name){
   S.tab=name;
-  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("act",x.dataset.t===name));
+  document.querySelectorAll("nav button").forEach(x=>{x.classList.toggle("act",x.dataset.t===name);x.setAttribute("aria-current",x.dataset.t===name?"page":"false");});
   document.querySelectorAll("section").forEach(s=>s.classList.toggle("act",s.id==="s-"+name));
   window.scrollTo(0,0);
+  if(name==="mais"){logDirty=true;renderLog();}
+  refreshAll();
 }
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 $("#pill").onclick=()=>showTab(S.connected?"mais":"painel");
 $("#btnConnect").onclick=()=>doConnect(false);
 $("#btnSim").onclick=()=>doConnect(true);
 $("#btnDisc").onclick=doDisconnect;
-$("#btnLive").onclick=()=>{
-  if(S.live){stopLive();return;}
-  S.live=true;$("#btnLive").textContent="Parar";$("#btnCsv").disabled=true;liveLoop();
-};
+$("#btnLive").onclick=()=>S.live?stopLive():startLive();
+$("#btnDrive").onclick=openDrive;$("#driveClose").onclick=closeDrive;
+$("#shClose").onclick=closeSheet;$("#shFav").onclick=toggleFav;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();closeDrive();}});
+const flash=(b,txt)=>{const o=b.textContent;b.textContent=txt;setTimeout(()=>b.textContent=o,1500);};
 $("#btnCsv").onclick=async()=>{
   const box=$("#csvBox");box.value=csvText();box.style.display="block";box.select();
-  try{await navigator.clipboard.writeText(box.value);$("#btnCsv").textContent="Copiado";setTimeout(()=>$("#btnCsv").textContent="Copiar CSV",1500);}catch(e){}
+  try{await navigator.clipboard.writeText(box.value);flash($("#btnCsv"),"Copiado");}catch(e){}
 };
 $("#btnDtc").onclick=readDtcs;$("#btnFreeze").onclick=readFreeze;$("#btnClear").onclick=clearDtcs;$("#btnInfo").onclick=readInfo;$("#btnMon").onclick=readMonitors;
 $("#btnSend").onclick=async()=>{
@@ -802,8 +1034,9 @@ $("#btnSend").onclick=async()=>{
   try{await send(c.toUpperCase(),10000);}catch(e){logLine("!",e.message);}
 };
 $("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("#btnSend").click();});
-$("#btnLogClear").onclick=()=>{$("#log").textContent="";};
-["btnLogCopy","btnLog2Copy"].forEach(id=>{$("#"+id).onclick=async()=>{try{await navigator.clipboard.writeText($("#log").textContent);$("#"+id).textContent="Copiado";setTimeout(()=>$("#"+id).textContent="Copiar registo",1500);}catch(e){}};});
+$("#btnLogClear").onclick=()=>{LOG.length=0;logDirty=true;renderLog();};
+[["btnLogCopy",LOG],["btnLog2Copy",CONNLOG]].forEach(([id,a])=>{$("#"+id).onclick=async()=>{try{await navigator.clipboard.writeText(a.join("\n"));flash($("#"+id),"Copiado");}catch(e){}};});
+S.fav=load("obd-fav",[]);S.driveIds=load("obd-drive",S.driveIds);
 try{const v=localStorage.getItem("obd-vehicle");if(v)$("#vehicle").value=v;}catch(e){}
 $("#vehicle").addEventListener("change",()=>{try{localStorage.setItem("obd-vehicle",$("#vehicle").value);}catch(e){}});
 
@@ -816,7 +1049,7 @@ $("#vehicle").addEventListener("change",()=>{try{localStorage.setItem("obd-vehic
   if(!msg&&window.top!==window)msg="Esta página está dentro de outra. Se o Bluetooth falhar, abre-a diretamente no Bluefy.";
   if(msg){b.textContent=msg;b.style.display="block";}
 })();
-setConn(false);
+setConn(false);buildViews();
 </script>
 </body>
 </html>
