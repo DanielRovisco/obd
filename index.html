@@ -98,7 +98,7 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
 </style>
 </head>
 <body>
-<header><h1>OBD Carista<small>v6</small></h1><button class="pill" id="pill" aria-label="Estado da ligação">desligado</button></header>
+<header><h1>OBD Carista<small>v7</small></h1><button class="pill" id="pill" aria-label="Estado da ligação">desligado</button></header>
 <main>
 <div class="banner" id="banner"></div>
 
@@ -110,6 +110,7 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
     <div class="row"><button id="btnSim">Modo simulador</button></div>
   </div>
   <p id="statusBox" class="mut" role="status">Ainda sem ligação.</p>
+  <div class="row" style="margin:0 0 12px" id="retryRow" hidden><button id="btnGiveUp">Parar de religar</button></div>
   <div class="dial" id="dial">
     <svg viewBox="0 0 200 172" aria-hidden="true"><path class="trk" d="M36.4 163.6A90 90 0 1 1 163.6 163.6"/><path class="arc" id="arc" d="M36.4 163.6A90 90 0 1 1 163.6 163.6"/></svg>
     <div class="ctr"><div class="spd" id="dSpd">--</div><div class="u">km/h</div><div class="rpm"><b id="dRpm">--</b> rpm</div></div>
@@ -557,7 +558,7 @@ function errText(e){
 }
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
   supported:[],avail:[],raw:[],rawHex:{},vals:{},hist:{},mm:{},live:false,loop:0,rows:[],t0:0,simT0:0,wake:null,tab:"painel",
-  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"],lim:Object.assign({},LIMITS),rec:null,info:null,trip:tripNew(),accel:accelNew()};
+  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"],lim:Object.assign({},LIMITS),userOff:false,reconnecting:false,retry:0,away:null,rec:null,info:null,trip:tripNew(),accel:accelNew()};
 
 /* ---------- Guardar no telemóvel ---------- */
 const load=(k,def)=>{try{const v=localStorage.getItem(k);return v==null?def:JSON.parse(v);}catch(e){return def;}};
@@ -584,7 +585,12 @@ function setStatus(msg,kind){
   const b=$("#statusBox");b.textContent=msg;b.style.color=kind==="bad"?"var(--bad)":"";
 }
 function setConn(on){
-  if(!on)recStop();
+  /* perda não pedida numa sessão que estava a funcionar: religar em vez de terminar */
+  const lost=!on&&S.connected&&S.ready&&!S.userOff&&!S.sim&&!!S.dev;
+  const keep=!on&&!S.userOff&&(lost||S.reconnecting);
+  if(!on&&!keep)recStop();
+  if(!on&&S.pending){const p=S.pending;S.pending=null;clearTimeout(p.timer);p.rej(new Error("Ligação perdida"));}
+  if(lost){S.reconnecting=true;setTimeout(reconnect,0);}
   S.connected=on;if(!on)S.ready=false;
   $("#pill").textContent=on?(S.sim?"simulador":"ligado"):"desligado";
   $("#pill").className="pill"+(on?" on":"");
@@ -596,6 +602,7 @@ function setConn(on){
     $("#connInfo").textContent="Sem ligação. Liga no separador Painel.";
     S.vals={};refreshAll();closeSheet();closeDrive();
   }
+  if(keep)retryUi();
 }
 function confirmBox(title,text,ok){
   return new Promise(res=>{
@@ -728,6 +735,7 @@ async function initElm(){
 
 async function doConnect(sim){
   $("#btnConnect").disabled=true;$("#btnSim").disabled=true;
+  S.retry++;S.userOff=false;S.reconnecting=false;S.ready=false;$("#retryRow").hidden=true;
   try{
     S.sim=!!sim;S.trip=tripNew();S.accel=accelNew();S.vals={};S.hist={};S.mm={};S.rows=[];S.rawHex={};CONNLOG.length=0;S.ready=false;
     if(sim){
@@ -742,20 +750,94 @@ async function doConnect(sim){
     setStatus("");
     wakeOn();startLive();
   }catch(e){
-    S.connected=false;setConn(false);
+    S.ready=false;S.connected=false;setConn(false);
     try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(_){}
     setStatus("Falhou ao "+(S.step||"ligar")+": "+errText(e)+". Em Mais tens o registo para enviar.","bad");
     logLine("!","["+(S.step||"?")+"] "+errText(e));
   }
 }
 function doDisconnect(){
-  stopLive();
+  if(!$("#retryRow").hidden){giveUp("Desligado.");return;}
+  S.userOff=true;stopLive();
   try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(e){}
   try{if(S.wake)S.wake.release();}catch(e){}
-  S.wake=null;S.connected=false;setConn(false);setStatus("Desligado.");
+  S.wake=null;screenDim(true);S.connected=false;setConn(false);setStatus("Desligado.");
 }
-async function wakeOn(){try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}}
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.connected)wakeOn();});
+/* Bluefy: setScreenDimEnabled(false) impede o ecrã de escurecer e bloquear; true repõe */
+function screenDim(on){try{const b=navigator.bluetooth;if(b&&b.setScreenDimEnabled)b.setScreenDimEnabled(on);}catch(e){}}
+async function wakeOn(){screenDim(false);try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}}
+
+/* ---------- Sair da app e perder a ligação ---------- */
+/* chamado ao sair (false) e ao voltar (true): guarda a gravação e diz quanto tempo esteve fora */
+function appState(front){
+  const r=S.rec,now=Date.now();
+  if(!front){
+    if(S.away)return;
+    S.away={t:now,rows:r?r.lines.length:0};
+    if(r&&!r.full)recFlush();
+    return;
+  }
+  if(S.connected)wakeOn();
+  const a=S.away;S.away=null;if(!a)return;
+  if(r){
+    const sec=Math.round((now-a.t)/1000),got=r.lines.length-a.rows;
+    if(sec>=2){
+      r.info.push("Fora da app dos "+Math.round((a.t-r.t0)/1000)+" aos "+Math.round((now-r.t0)/1000)+" s: "+got+" linhas gravadas nesse tempo.");
+      $("#recInfo").textContent="Estiveste fora "+fmtTime(sec)+": "+got+" linhas gravadas nesse tempo.";
+      r.hold=now+6000;
+    }
+  }
+  if(S.connected&&!S.sim&&S.dev&&!S.dev.gatt.connected){stopLive();setConn(false);}
+}
+document.addEventListener("visibilitychange",()=>appState(!document.hidden));
+window.BLENative=window.BLENative||{};
+window.BLENative.notifyAppState=front=>appState(!!front);
+
+/* Religa ao mesmo adaptador, sem voltar a pedir para escolher, e continua a gravação */
+async function reattach(){
+  const server=await S.dev.gatt.connect();
+  let tx=null,rx=null;
+  for(const sv of await server.getPrimaryServices())for(const c of await sv.getCharacteristics()){
+    if(c.uuid===S.tx.uuid)tx=c;
+    if(c.uuid===S.rx.uuid)rx=c;
+  }
+  if(!tx||!rx)throw new Error("canais não encontrados");
+  await rx.startNotifications();
+  /* se for o mesmo objeto, o ouvinte antigo continua lá: um segundo duplicava os dados */
+  if(rx!==S.rx)rx.addEventListener("characteristicvaluechanged",e=>{
+    const v=e.target.value;if(e.target===S.rx)onData(new TextDecoder().decode(new Uint8Array(v.buffer,v.byteOffset,v.byteLength)));
+  });
+  S.tx=tx;S.rx=rx;S.connected=true;
+  return initElm();
+}
+const RETRY_MS=3000,RETRY_MAX=10*60*1000;
+/* enquanto religa: sem cartão de ligar, com a gravação e o desligar disponíveis */
+function retryUi(){$("#connectCard").style.display="none";$("#retryRow").hidden=false;$("#btnRec").disabled=!S.rec;$("#btnDisc").disabled=false;}
+async function reconnect(){
+  const run=++S.retry,start=Date.now(),r=S.rec;
+  if(r){r.info.push("Ligação perdida aos "+Math.round((start-r.t0)/1000)+" s.");if(!r.full)recFlush();}
+  retryUi();
+  while(run===S.retry&&Date.now()-start<RETRY_MAX){
+    setStatus("Ligação perdida. A religar..."+(S.rec?" A gravação está guardada e continua depois.":""),"bad");
+    try{
+      const info=await Promise.race([reattach(),sleep(30000).then(()=>{throw new Error("demorou demasiado");})]);
+      if(run!==S.retry)break;
+      S.info=info;S.reconnecting=false;$("#retryRow").hidden=true;setConn(true);S.ready=true;buildViews();setStatus("");
+      $("#connInfo").textContent="Religado. Adaptador: "+info.volt+", protocolo "+info.proto+".";
+      if(S.rec){S.rec.fresh={};S.rec.info.push("Religado aos "+Math.round((Date.now()-S.rec.t0)/1000)+" s.");recUi();}
+      wakeOn();startLive();return;
+    }catch(e){
+      logLine("!","religar: "+errText(e));S.connected=false;
+      if(run===S.retry)await sleep(RETRY_MS);
+    }
+  }
+  if(run===S.retry)giveUp("Não consegui religar.");
+}
+function giveUp(msg){
+  S.retry++;$("#retryRow").hidden=true;S.userOff=true;S.reconnecting=false;
+  try{if(S.dev&&S.dev.gatt.connected)S.dev.gatt.disconnect();}catch(e){}
+  recStop();S.connected=false;setConn(false);setStatus(msg,"bad");
+}
 
 /* ---------- Leituras ---------- */
 const hasPid=pid=>S.supported.includes(parseInt(pid,16));
@@ -842,7 +924,7 @@ async function recStart(){
   const core=REC_CORE.filter(p=>pids.includes(p)),now=new Date();
   S.rec={id:now.getTime(),t0:now.getTime(),date:now.toLocaleString("pt-PT"),cols,core,others:pids.filter(p=>!core.includes(p)),
     n:0,fresh:{},lines:[],chunk:0,mark:0,pending:0,lastRow:0,full:false,
-    info:["OBD Carista v6"+(S.sim?" (SIMULADOR, dados falsos)":""),"Início: "+now.toLocaleString("pt-PT"),"Veículo: "+$("#vehicle").value,
+    info:["OBD Carista v7"+(S.sim?" (SIMULADOR, dados falsos)":""),"Início: "+now.toLocaleString("pt-PT"),"Veículo: "+$("#vehicle").value,
       "Protocolo: "+((S.info&&S.info.proto)||"?"),"PIDs declarados: "+S.supported.map(hex2).join(" "),
       "Avarias confirmadas no início: "+conf,"Avarias pendentes no início: "+pend,
       "Célula vazia = não foi lido nesse segundo. Marca = momento assinalado pelo condutor."]};
@@ -879,8 +961,8 @@ function recUi(){
   $("#btnMark").hidden=!on;$("#driveMark").hidden=!on;
   $("#pill").classList.toggle("rec",on);
   if(S.connected)$("#pill").textContent=on?"a gravar":S.sim?"simulador":"ligado";
-  if(on)$("#recInfo").textContent="A gravar "+fmtTime((Date.now()-r.t0)/1000)+(r.mark?", "+r.mark+" momento(s) assinalado(s)":"")+
-    (r.full?". Memória cheia: pára e envia antes de fechares.":". Mantém a app aberta e o ecrã ligado.");
+  if(on&&!(r.hold>Date.now()))$("#recInfo").textContent="A gravar "+fmtTime((Date.now()-r.t0)/1000)+(r.mark?", "+r.mark+" momento(s) assinalado(s)":"")+
+    (r.full?". Memória cheia: pára e envia antes de fechares.":". Mantém esta app à frente e o ecrã ligado.");
 }
 const recName=r=>"viagem-"+new Date(r.id).toISOString().slice(0,16).replace(/[:T]/g,"-")+".csv";
 /* partilha o ficheiro; se o browser não deixar, descarrega; o botão Copiar é o último recurso */
@@ -1146,7 +1228,7 @@ function clearPid(pid){
   else CBY[pid].signals.forEach(f=>{if(S.avail.includes(f.id))setVal(f.id,null);});
 }
 async function liveLoop(run){
-  let n=0;const last={};
+  let n=0,fails=0;const last={};
   while(S.live&&S.connected&&run===S.loop){
     const ids=[...new Set(visibleIds())];
     /* a velocidade é pedida para a viagem não perder distância, exceto em Mais (consola limpa) */
@@ -1158,8 +1240,13 @@ async function liveLoop(run){
       if(!S.live||run!==S.loop)break;
       if(!rec.includes(pid)&&last[pid]!=null&&n-last[pid]<(pid==="ATRV"?10:everyFor(pid)))continue;
       last[pid]=n;asked++;
-      try{await readPid(pid);}
-      catch(e){if(!S.connected)break;clearPid(pid);}
+      try{await readPid(pid);fails=0;}
+      catch(e){
+        if(!S.connected)break;clearPid(pid);
+        /* o adaptador deixou de responder sem avisar: cortar, para religar */
+        if(++fails>=5&&!S.sim&&S.dev){fails=0;try{S.dev.gatt.disconnect();}catch(_){}if(S.connected){stopLive();setConn(false);}break;}
+        await sleep(100);
+      }
     }
     CALC.forEach(c=>{if(ids.includes(c.id))setVal(c.id,c.fn(S.vals));});
     if(asked){
@@ -1169,7 +1256,7 @@ async function liveLoop(run){
       if(S.rows.length===1)$("#btnCsv").disabled=false;
     }
     recTick();
-    n++;await sleep(quiet?1000:asked?20:150);
+    n++;if(!(document.hidden&&S.rec&&asked))await sleep(quiet?1000:asked?20:150);
   }
   if(run===S.loop){S.live=false;$("#btnLive").textContent="Retomar leitura";}
 }
@@ -1277,6 +1364,7 @@ $("#connLog").addEventListener("toggle",()=>{const p=$("#log2");p.scrollTop=p.sc
 $("#btnLive").onclick=()=>S.live?stopLive():startLive();
 $("#btnDrive").onclick=openDrive;
 $("#btnRec").onclick=()=>S.rec?recStop():recStart();
+$("#btnGiveUp").onclick=()=>giveUp("Parei de religar. A gravação ficou guardada.");
 $("#btnMark").onclick=recMark;$("#driveMark").onclick=recMark;$("#driveClose").onclick=closeDrive;
 $("#shClose").onclick=closeSheet;$("#shFav").onclick=toggleFav;
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();closeDrive();}});
