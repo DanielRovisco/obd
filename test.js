@@ -5,7 +5,7 @@ const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 const core=html.slice(html.indexOf("//<CORE"),html.indexOf("//</CORE"));
 assert(core.length>100,"bloco CORE não encontrado");
 assert(!/\b(document|window|navigator|localStorage)\b/.test(core),"o CORE tem de ser puro (sem DOM)");
-const C=new Function(core+`;return {PIDS,BY,COMPOSITES,CBY,SIGNALS,SIG,GROUPS,cleanLines,payloads,decodePid,decodeComposite,parseSupported,decodeDtcs,decodeVin,decodeReadiness,simRespond,simReset,describeDtc};`)();
+const C=new Function(core+`;return {PIDS,BY,COMPOSITES,CBY,SIGNALS,SIG,GROUPS,cleanLines,payloads,decodePid,decodeComposite,parseSupported,decodeDtcs,decodeVin,decodeReadiness,simRespond,simReset,describeDtc,CALC,tripNew,tripStep,accelNew,accelStep,alertLevel,LIMITS,fmtTime};`)();
 
 let n=0,fail=0;
 function test(name,fn){n++;try{fn();}catch(e){fail++;console.log("FALHA "+name+"\n  "+e.message);}}
@@ -97,6 +97,42 @@ test("apagar no simulador",()=>{
   C.simRespond("04",0);assert.strictEqual(C.decodeDtcs(C.simRespond("03",0),"43").length,0);
   assert.strictEqual(C.simRespond("020200",0),"NO DATA");C.simReset();
 });
+
+/* ---- Calculados ---- */
+const calc=(id,v)=>C.CALC.find(c=>c.id===id).fn(v);
+test("turbo relativo com barométrica",()=>near(calc("boost",{"0B":201,"33":101}),1));
+test("turbo relativo sem barométrica usa 101,3",()=>near(calc("boost",{"0B":201.3}),1));
+test("binário = PID62 x PID63 / 100",()=>near(calc("torque",{"62":50,"63":320}),160));
+test("potência em cv = binário x rpm / 7023",()=>near(calc("power",{"62":100,"63":320,"0C":4000}),320*4000/7023));
+test("consumo L/100 só acima de 5 km/h",()=>{near(calc("cons",{"5E":6,"0D":100}),6);assert.strictEqual(calc("cons",{"5E":1,"0D":5}),null);});
+test("sem leituras não há calculados",()=>C.CALC.forEach(c=>assert.strictEqual(c.fn({}),null,c.id)));
+
+/* ---- Viagem ---- */
+test("distância, duração, média e máximo",()=>{
+  const t=C.tripNew();for(let i=0;i<=3600;i+=2)C.tripStep(t,i*1000,i===10?130:90);
+  near(t.time,3600);near(t.dist,90,0.2);near(t.dist/(t.time/3600),90,0.2);assert.strictEqual(t.vmax,130);
+});
+test("pausas maiores que 5 s não contam",()=>{const t=C.tripNew();C.tripStep(t,0,100);C.tripStep(t,1000,100);C.tripStep(t,60000,100);near(t.time,1);});
+
+/* ---- 0 a 100 ---- */
+const run=samples=>{const a=C.accelNew();samples.forEach(([t,v])=>C.accelStep(a,t,v));return a;};
+test("0-100 interpola a chegada",()=>{const a=run([[0,0],[1000,0],[1500,10],[2500,30],[4500,45],[6500,65],[8500,80],[9500,90],[10500,110]]);assert.strictEqual(a.state,"done");near(a.result,9);});
+test("0-100 só começa depois de parado",()=>assert.strictEqual(run([[0,50],[1000,110]]).state,"idle"));
+test("0-100 aborta se voltar a parar",()=>assert.strictEqual(run([[0,0],[500,20],[1000,0]]).state,"ready"));
+test("0-100 aborta com falha de leitura longa",()=>assert.strictEqual(run([[0,0],[500,20],[6000,120]]).state,"idle"));
+test("0-100 guarda o último resultado",()=>{const a=run([[0,0],[1000,50],[2000,100],[3000,0]]);assert.strictEqual(a.state,"ready");assert(a.result>0);});
+
+/* ---- Alertas ---- */
+const al=(id,v,rpm)=>C.alertLevel(id,v,rpm,C.LIMITS);
+test("líquido",()=>{assert.strictEqual(al("05",105),"");assert.strictEqual(al("05",106),"bad");});
+test("óleo",()=>{assert.strictEqual(al("5C",130),"");assert.strictEqual(al("5C",131),"bad");});
+test("bateria parado e a trabalhar",()=>{
+  assert.strictEqual(al("batt",12.1,0),"");assert.strictEqual(al("batt",11.9,0),"warn");
+  assert.strictEqual(al("42",13.0,800),"warn");assert.strictEqual(al("42",13.3,800),"");
+  assert.strictEqual(al("42",12.5,null),"");
+});
+test("sem valor não há alerta",()=>assert.strictEqual(al("05",null),""));
+test("tempo formatado",()=>{assert.strictEqual(C.fmtTime(65),"1:05");assert.strictEqual(C.fmtTime(3725),"1:02:05");});
 
 console.log((n-fail)+"/"+n+" testes passaram");
 process.exit(fail?1:0);

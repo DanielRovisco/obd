@@ -50,7 +50,11 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .spd{font-size:clamp(56px,21vw,80px);font-weight:300;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .dial .u{font-size:13px;color:var(--mut)}
 .dial .rpm{margin-top:14px;font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums}.dial .rpm b{font-size:22px;font-weight:400;color:var(--tx)}
-.tile[data-id]{cursor:pointer;transition:border-color .16s}
+.tile[data-id]{cursor:pointer;transition:border-color .16s,background-color .16s}
+.tile.bad,.dcell.bad{background:color-mix(in srgb,var(--bad) 16%,var(--surf));border-color:var(--bad)}
+.tile.warn,.dcell.warn{background:color-mix(in srgb,var(--warn) 14%,var(--surf));border-color:var(--warn)}
+.big.bad{color:var(--bad)}.big.warn{color:var(--warn)}
+.wide{grid-column:1/-1;cursor:default}
 .tile .mm{display:flex;justify-content:space-between;gap:6px;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}
 .tile .lbl{display:flex;justify-content:space-between;gap:6px}
 .tile .fav{width:14px;height:14px;flex:none;color:var(--ac)}
@@ -151,6 +155,15 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
     <p class="mut" style="margin:0">Valores registados desde que a leitura começou, em CSV.</p>
     <div class="row"><button id="btnCsv" disabled>Copiar CSV</button></div>
     <textarea id="csvBox" readonly style="display:none"></textarea>
+  </div>
+  <h3>Definições</h3>
+  <div class="card">
+    <p class="mut" style="margin:0">Limites que mudam a cor dos cartões.</p>
+    <label>Líquido acima de (°C)<input type="number" inputmode="decimal" id="l-coolant"></label>
+    <label>Óleo acima de (°C)<input type="number" inputmode="decimal" id="l-oil"></label>
+    <label>Bateria abaixo de, motor parado (V)<input type="number" inputmode="decimal" step="0.1" id="l-battOff"></label>
+    <label>Bateria abaixo de, motor a trabalhar (V)<input type="number" inputmode="decimal" step="0.1" id="l-battRun"></label>
+    <div class="row"><button id="btnLimReset">Repor valores</button></div>
   </div>
   <h3>Consola</h3>
   <div class="card">
@@ -280,10 +293,48 @@ const SIGNALS=[...PIDS.map(d=>({id:d.pid,pid:d.pid,name:d.name,unit:d.unit,dp:d.
 const SIG=Object.fromEntries(SIGNALS.map(s=>[s.id,s]));
 
 /* Valores calculados a partir de leituras reais. needs = PIDs obrigatórios; opt = usados se existirem */
+const C_=(id,name,unit,dp,group,needs,opt,fn)=>({id,name,unit,dp,group,needs,opt,fn});
+const has=(v,...k)=>k.every(x=>v[x]!=null);
+const torqueNm=v=>has(v,"62","63")?v["62"]*v["63"]/100:null;
 const CALC=[
- {id:"boost",name:"Turbo relativo",unit:"bar",dp:2,group:"Ar e Turbo",needs:["0B"],opt:["33"],
-  fn:v=>v["0B"]==null?null:(v["0B"]-(v["33"]!=null?v["33"]:101.3))/100}
+ C_("boost","Turbo relativo","bar",2,"Ar e Turbo",["0B"],["33"],v=>has(v,"0B")?(v["0B"]-(v["33"]!=null?v["33"]:101.3))/100:null),
+ C_("torque","Binário","Nm",0,"Motor",["62","63"],[],torqueNm),
+ C_("power","Potência","cv",0,"Motor",["62","63","0C"],[],v=>has(v,"0C")&&torqueNm(v)!=null?torqueNm(v)*v["0C"]/7023:null),
+ /* Só a partir do consumo real (5E): estimar pelo MAF engana num diesel */
+ C_("cons","Consumo","L/100 km",1,"Combustível",["5E","0D"],[],v=>has(v,"5E","0D")&&v["0D"]>5?v["5E"]*100/v["0D"]:null)
 ];
+
+/* Viagem: integra a velocidade ao longo do tempo. Intervalos acima de 5 s (pausa) não contam */
+const tripNew=()=>({time:0,dist:0,vmax:0,rmax:null,bmax:null,last:null});
+function tripStep(t,ms,v){
+  if(t.last){const dt=(ms-t.last.ms)/1000;if(dt>0&&dt<=5){t.time+=dt;t.dist+=(v+t.last.v)/2*dt/3600;}}
+  t.vmax=Math.max(t.vmax,v);t.last={ms,v};
+}
+/* 0 a 100: arma quando parado, parte da última amostra a 0 e interpola a chegada aos 100 */
+const accelNew=()=>({state:"idle",start:0,last:null,result:null,now:0});
+function accelStep(a,ms,v){
+  const p=a.last,gap=p?ms-p.ms:0;a.last={ms,v};
+  if(gap>3000&&a.state!=="done")a.state="idle";
+  if(v===0){a.state="ready";a.now=0;return;}
+  if(a.state==="ready"){a.state="run";a.start=p.ms;}
+  if(a.state!=="run")return;
+  a.now=(ms-a.start)/1000;
+  if(v>=100){a.result=(p.ms+(100-p.v)/(v-p.v)*(ms-p.ms)-a.start)/1000;a.state="done";}
+}
+function fmtTime(sec){
+  const s=Math.floor(sec),h=Math.floor(s/3600),m=Math.floor(s/60)%60,p=n=>String(n).padStart(2,"0");
+  return (h?h+":"+p(m):m)+":"+p(s%60);
+}
+
+/* Alertas: "" (tudo bem), "warn" ou "bad" */
+const LIMITS={coolant:105,oil:130,battOff:12.0,battRun:13.2};
+function alertLevel(id,v,rpm,lim){
+  if(v==null)return "";
+  if(id==="05")return v>lim.coolant?"bad":"";
+  if(id==="5C")return v>lim.oil?"bad":"";
+  if(id==="42"||id==="batt")return v<(rpm>400?lim.battRun:lim.battOff)?"warn":"";
+  return "";
+}
 
 /* Valores dos compostos no simulador */
 const SIMC={
@@ -486,7 +537,7 @@ function errText(e){
 }
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
   supported:[],avail:[],raw:[],rawHex:{},vals:{},hist:{},mm:{},live:false,loop:0,rows:[],t0:0,simT0:0,wake:null,tab:"painel",
-  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"]};
+  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"],lim:Object.assign({},LIMITS),trip:tripNew(),accel:accelNew()};
 
 /* ---------- Guardar no telemóvel ---------- */
 const load=(k,def)=>{try{const v=localStorage.getItem(k);return v==null?def:JSON.parse(v);}catch(e){return def;}};
@@ -655,7 +706,7 @@ async function initElm(){
 
 async function doConnect(sim){
   try{
-    S.sim=!!sim;S.vals={};S.hist={};S.mm={};S.rows=[];S.rawHex={};CONNLOG.length=0;S.ready=false;
+    S.sim=!!sim;S.trip=tripNew();S.accel=accelNew();S.vals={};S.hist={};S.mm={};S.rows=[];S.rawHex={};CONNLOG.length=0;S.ready=false;
     if(sim){
       S.simT0=Date.now();simReset();
       S.write=async s=>{const cmd=s.replace(/\r/g,"").trim();setTimeout(()=>onData(simRespond(cmd,(Date.now()-S.simT0)/1000)+"\r\r>"),35);};
@@ -697,12 +748,20 @@ async function findSignals(){
   }
   S.avail=ids;
 }
-/* Descrição de uma leitura: real, calculada, bateria ou PID em bruto */
+const rpmDep=()=>hasPid("0C")?["0C"]:[];
+const TRIP={
+  "trip.time":{name:"Duração",time:true},"trip.dist":{name:"Distância",unit:"km",dp:2},"trip.avg":{name:"Velocidade média",unit:"km/h"},
+  "trip.vmax":{name:"Velocidade máxima",unit:"km/h"},"trip.rmax":{name:"Rotações máximas",unit:"rpm"},"trip.bmax":{name:"Turbo máximo",unit:"bar",dp:2},
+  "acc":{name:"0 a 100 km/h",unit:"s",dp:1,accel:true}
+};
+/* Descrição de uma leitura: real, calculada, bateria, viagem ou PID em bruto */
 function meta(id){
-  if(SIG[id])return Object.assign({needs:[SIG[id].pid]},SIG[id]);
+  /* a bateria precisa das rotações para escolher o limite certo */
+  if(SIG[id])return Object.assign({},SIG[id],{needs:[SIG[id].pid,...(id==="42"?rpmDep():[])]});
   const c=CALC.find(x=>x.id===id);
   if(c)return Object.assign({calc:true},c,{needs:[...c.needs,...(c.opt||[]).filter(hasPid)]});
-  if(id==="batt")return {id,name:"Bateria",unit:"V",dp:1,group:"Elétrico",needs:[hasPid("42")?"42":"ATRV"]};
+  if(id==="batt")return {id,name:"Bateria",unit:"V",dp:1,group:"Elétrico",needs:[hasPid("42")?"42":"ATRV",...rpmDep()]};
+  const t=TRIP[id];if(t)return Object.assign({id,calc:true,group:"Viagem",needs:["0D"],dp:0,unit:""},t);
   if(id.startsWith("raw")){const pid=id.slice(3);return {id,name:CBY[pid].name+" (PID "+pid+")",unit:"",dp:0,group:CBY[pid].signals[0].group,needs:[pid],raw:pid};}
   return null;
 }
@@ -710,6 +769,7 @@ function availIds(){
   const out=[...S.avail];
   CALC.forEach(c=>{if(c.needs.every(hasPid))out.push(c.id);});
   if(!hasPid("42"))out.push("batt");
+  if(hasPid("0D"))out.push(...Object.keys(TRIP).filter(k=>(k!=="trip.rmax"||hasPid("0C"))&&(k!=="trip.bmax"||hasPid("0B"))));
   S.raw.forEach(p=>out.push("raw"+p));
   return out;
 }
@@ -718,6 +778,7 @@ function fmt(id,v){
   if(v==null)return "--";
   const d=meta(id);
   if(d.labels)return d.labels[v];
+  if(d.time)return fmtTime(v);
   return v.toFixed(d.dp).replace(".",",");
 }
 
@@ -728,7 +789,8 @@ const PIN='<svg class="ic fav" viewBox="0 0 24 24" aria-label="favorito"><path d
 /* A bateria do painel usa a tensão do módulo (PID 42) ou o ATRV do adaptador */
 const keyId=id=>id==="batt"&&hasPid("42")?"42":id;
 function tile(id,label,opts){
-  const d=meta(id),t=el("div","tile");t.dataset.id=id;t.setAttribute("role","button");t.tabIndex=0;
+  const d=meta(id);if(d.accel)return accelTile();
+  const t=el("div","tile");t.dataset.id=id;t.setAttribute("role","button");t.tabIndex=0;
   const l=el("div","lbl");const n=el("span","",label||d.name);if(d.calc)n.appendChild(el("span","calc","calc."));l.appendChild(n);
   if(opts&&opts.pin&&S.fav.includes(id))l.insertAdjacentHTML("beforeend",PIN);
   t.appendChild(l);
@@ -739,7 +801,17 @@ function tile(id,label,opts){
     svg.appendChild(document.createElementNS(SVGNS,"polyline"));t.appendChild(svg);
     const mm=el("div","mm");mm.appendChild(el("span","mn","mín --"));mm.appendChild(el("span","mx","máx --"));t.appendChild(mm);
   }
+  if(id.startsWith("trip."))t.querySelector(".mm").remove();
   const open=()=>openSheet(id);t.onclick=open;t.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}};
+  return t;
+}
+const ACCEL_TXT={idle:"Para o carro para começar.",ready:"Pronto. Arranca quando quiseres.",run:"A cronometrar.",done:"Concluído. Para o carro para repetir."};
+function accelTile(){
+  const t=el("div","tile wide");t.dataset.id="acc";
+  const l=el("div","lbl");const n=el("span","","0 a 100 km/h");n.appendChild(el("span","calc","calc."));l.appendChild(n);t.appendChild(l);
+  const v=el("div","val");v.appendChild(el("span","v","--"));v.appendChild(el("small","","s"));t.appendChild(v);
+  t.appendChild(el("div","sub st",""));
+  t.appendChild(el("div","sub","Aproximado. Usa só em recinto fechado."));
   return t;
 }
 function buildKeys(){
@@ -763,13 +835,24 @@ function buildGroups(){
     if(!list.length)return;
     box.appendChild(el("h3","",title));
     const g=el("div","grid");list.forEach(id=>g.appendChild(tile(id,null,{pin:true})));box.appendChild(g);
+    if(title==="Viagem"){
+      const b=el("button","","Repor viagem");b.style.cssText="width:100%;margin-top:10px";
+      b.onclick=()=>{S.trip=tripNew();S.accel=accelNew();Object.keys(TRIP).forEach(k=>{delete S.vals[k];delete S.hist[k];delete S.mm[k];});buildViews();};
+      box.appendChild(b);
+    }
   };
   add("Favoritos",S.fav.filter(id=>ids.includes(id)));
   GROUPS.forEach(n=>add(n,ids.filter(id=>!S.fav.includes(id)&&meta(id).group===n)));
 }
 function buildViews(){buildKeys();buildGroups();refreshAll();}
+const level=id=>alertLevel(id,S.vals[id],S.vals["0C"],S.lim);
+function paint(node,id){const l=level(id);node.classList.toggle("bad",l==="bad");node.classList.toggle("warn",l==="warn");}
 function updateTile(t){
-  const id=t.dataset.id,d=meta(id);
+  const id=t.dataset.id,d=meta(id);paint(t,id);
+  if(d.accel){
+    const a=S.accel;t.querySelector(".v").textContent=a.state==="run"?fmt(id,a.now):fmt(id,a.result);
+    t.querySelector(".st").textContent=ACCEL_TXT[a.state];return;
+  }
   if(d.raw){const r=t.querySelector(".raw");if(r)r.textContent=S.rawHex[d.raw]||"--";return;}
   t.querySelector(".v").textContent=fmt(id,S.vals[id]);
   const m=S.mm[id],mn=t.querySelector(".mn");
@@ -795,6 +878,7 @@ function updateDial(){
 function show(id){
   document.querySelectorAll('.tile[data-id="'+id+'"]').forEach(updateTile);
   if(id==="0C"||id==="0D")updateDial();
+  if(id==="0C"){["42","batt"].forEach(k=>{if(k!==id&&S.vals[k]!=null)document.querySelectorAll('.tile[data-id="'+k+'"],.dcell[data-id="'+k+'"]').forEach(n=>paint(n,k));});}
   if(S.sheet===id)updateSheet();
   if(S.drive)updateDrive(id);
 }
@@ -803,6 +887,7 @@ function refreshAll(){
   updateDial();if(!S.connected){buildKeys();buildGroups();}
 }
 function setVal(id,v){
+  if(!S.connected)return;/* resposta que chegou depois de desligar */
   if(v==null)delete S.vals[id];
   else{
     S.vals[id]=v;
@@ -810,6 +895,19 @@ function setVal(id,v){
     const m=S.mm[id];S.mm[id]=m?[Math.min(m[0],v),Math.max(m[1],v)]:[v,v];
   }
   show(id);
+  if(v!=null)updateTrip(id,v);
+}
+function updateTrip(id,v){
+  const t=S.trip;
+  if(id==="0C")t.rmax=Math.max(t.rmax||0,v);
+  else if(id==="boost")t.bmax=t.bmax==null?v:Math.max(t.bmax,v);
+  if(id==="0C"&&t.rmax!=null)setVal("trip.rmax",t.rmax);
+  if(id==="boost")setVal("trip.bmax",t.bmax);
+  if(id!=="0D")return;
+  const now=Date.now();tripStep(t,now,v);accelStep(S.accel,now,v);
+  setVal("trip.time",t.time);setVal("trip.dist",t.dist);setVal("trip.vmax",t.vmax);
+  setVal("trip.avg",t.time>0?t.dist/(t.time/3600):null);
+  show("acc");
 }
 
 /* ---------- Gráfico grande ---------- */
@@ -823,6 +921,7 @@ function closeSheet(){S.sheet=null;const s=$("#sheet");if(s)s.hidden=true;docume
 function updateSheet(){
   const id=S.sheet,h=S.hist[id]||[];
   $("#shVal").textContent=fmt(id,S.vals[id]);
+  const big=$("#shVal").parentNode,lv=level(id);big.classList.toggle("bad",lv==="bad");big.classList.toggle("warn",lv==="warn");
   $("#shLine").setAttribute("points",points(h,100,50));
   const ys=h.map(p=>p[1]);
   $("#shMax").textContent=ys.length?"máx "+fmt(id,Math.max(...ys)):"";
@@ -838,7 +937,7 @@ function toggleFav(){
 
 /* ---------- Modo condução ---------- */
 function driveList(){
-  const ids=availIds().filter(id=>!id.startsWith("raw"));
+  const ids=availIds().filter(id=>!id.startsWith("raw")&&id!=="acc");
   if(hasPid("42"))ids.push("batt");
   return [...new Set(ids)];
 }
@@ -859,7 +958,7 @@ function buildDrive(){
   });
   sizeDrive();
 }
-function updateDriveCell(c){c.firstChild.textContent=fmt(c.dataset.id,S.vals[c.dataset.id]);}
+function updateDriveCell(c){c.firstChild.textContent=fmt(c.dataset.id,S.vals[c.dataset.id]);paint(c,c.dataset.id);}
 function updateDrive(id){document.querySelectorAll('.dcell[data-id="'+id+'"]').forEach(updateDriveCell);}
 /* O iPhone não deixa forçar a horizontal: em retrato, rodamos o ecrã nós */
 function sizeDrive(){
@@ -884,7 +983,11 @@ function visibleIds(){
   if(S.drive)return [...document.querySelectorAll(".dcell")].map(c=>c.dataset.id);
   if(S.sheet)return [S.sheet];
   if(S.tab==="painel")return ["0C","0D",...KEYS.map(k=>keyId(k[0]))].filter(isAvail);
-  if(S.tab==="dados")return [...document.querySelectorAll("#groups .tile[data-id]")].filter(t=>{const r=t.getBoundingClientRect();return r.bottom>0&&r.top<window.innerHeight;}).map(t=>t.dataset.id);
+  if(S.tab==="dados"){
+    const ids=[...document.querySelectorAll("#groups .tile[data-id]")].filter(t=>{const r=t.getBoundingClientRect();return r.bottom>0&&r.top<window.innerHeight;}).map(t=>t.dataset.id);
+    /* a cronometrar com o cartão à vista: só velocidade e rotações, para medir melhor */
+    return ids.includes("acc")&&S.accel.state==="run"?["acc","0D","0C"].filter(isAvail):ids;
+  }
   return [];
 }
 async function readPid(pid){
@@ -899,7 +1002,8 @@ async function liveLoop(run){
   let n=0;const last={};
   while(S.live&&S.connected&&run===S.loop){
     const ids=[...new Set(visibleIds())];
-    const pids=[...new Set(ids.flatMap(id=>meta(id).needs))];
+    /* a velocidade é sempre pedida, para a viagem não perder distância */
+    const pids=[...new Set([...ids.flatMap(id=>meta(id).needs),...(hasPid("0D")?["0D"]:[])])];
     let asked=0;
     for(const pid of pids){
       if(!S.live||run!==S.loop)break;
@@ -910,7 +1014,7 @@ async function liveLoop(run){
     }
     CALC.forEach(c=>{if(ids.includes(c.id))setVal(c.id,c.fn(S.vals));});
     if(asked){
-      const row={t:((Date.now()-S.t0)/1000).toFixed(1)},cols=ids.filter(i=>!i.startsWith("raw"));
+      const row={t:((Date.now()-S.t0)/1000).toFixed(1)},cols=ids.filter(i=>!i.startsWith("raw")&&i!=="acc");
       cols.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
       S.rows.push({ids:cols,row});if(S.rows.length>20000)S.rows.shift();
       if(S.rows.length===1)$("#btnCsv").disabled=false;
@@ -1037,6 +1141,14 @@ $("#cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("#btnSend").click(
 $("#btnLogClear").onclick=()=>{LOG.length=0;logDirty=true;renderLog();};
 [["btnLogCopy",LOG],["btnLog2Copy",CONNLOG]].forEach(([id,a])=>{$("#"+id).onclick=async()=>{try{await navigator.clipboard.writeText(a.join("\n"));flash($("#"+id),"Copiado");}catch(e){}};});
 S.fav=load("obd-fav",[]);S.driveIds=load("obd-drive",S.driveIds);
+S.lim=Object.assign({},LIMITS,load("obd-limits",{}));
+const fillLimits=()=>Object.keys(LIMITS).forEach(k=>{$("#l-"+k).value=S.lim[k];});
+Object.keys(LIMITS).forEach(k=>$("#l-"+k).addEventListener("change",e=>{
+  const n=parseFloat(String(e.target.value).replace(",","."));S.lim[k]=Number.isFinite(n)?n:LIMITS[k];
+  save("obd-limits",S.lim);fillLimits();refreshAll();
+}));
+$("#btnLimReset").onclick=()=>{S.lim=Object.assign({},LIMITS);save("obd-limits",S.lim);fillLimits();refreshAll();};
+fillLimits();
 try{const v=localStorage.getItem("obd-vehicle");if(v)$("#vehicle").value=v;}catch(e){}
 $("#vehicle").addEventListener("change",()=>{try{localStorage.setItem("obd-vehicle",$("#vehicle").value);}catch(e){}});
 
