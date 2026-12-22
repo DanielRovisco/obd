@@ -5,7 +5,7 @@ const html=fs.readFileSync(path.join(__dirname,"index.html"),"utf8");
 const core=html.slice(html.indexOf("//<CORE"),html.indexOf("//</CORE"));
 assert(core.length>100,"bloco CORE não encontrado");
 assert(!/\b(document|window|navigator|localStorage)\b/.test(core),"o CORE tem de ser puro (sem DOM)");
-const C=new Function(core+`;return {PIDS,BY,COMPOSITES,CBY,SIGNALS,SIG,GROUPS,cleanLines,payloads,decodePid,decodeComposite,parseSupported,decodeDtcs,decodeVin,decodeReadiness,simRespond,simReset,describeDtc,CALC,tripNew,tripStep,accelNew,accelStep,alertLevel,LIMITS,fmtTime};`)();
+const C=new Function(core+`;return {PIDS,BY,COMPOSITES,CBY,SIGNALS,SIG,GROUPS,cleanLines,payloads,decodePid,decodeComposite,parseSupported,decodeDtcs,decodeVin,decodeReadiness,simRespond,simReset,describeDtc,CALC,tripNew,tripStep,accelNew,accelStep,alertLevel,LIMITS,fmtTime,recPick,recLine,recCsv};`)();
 
 let n=0,fail=0;
 function test(name,fn){n++;try{fn();}catch(e){fail++;console.log("FALHA "+name+"\n  "+e.message);}}
@@ -133,6 +133,20 @@ test("bateria parado e a trabalhar",()=>{
 });
 test("sem valor não há alerta",()=>assert.strictEqual(al("05",null),""));
 test("tempo formatado",()=>{assert.strictEqual(C.fmtTime(65),"1:05");assert.strictEqual(C.fmtTime(3725),"1:02:05");});
+
+/* ---- Gravação de viagem ---- */
+test("pede sempre os principais e roda um dos outros",()=>{
+  assert.deepStrictEqual(C.recPick(["0C","0D"],["05","5C"],0),["0C","0D","05"]);
+  assert.deepStrictEqual(C.recPick(["0C","0D"],["05","5C"],3),["0C","0D","5C"]);
+  assert.deepStrictEqual(C.recPick(["0C"],[],7),["0C"]);
+});
+const COLS=[{id:"0C",name:"Rotações",unit:"rpm",dp:0},{id:"boost",name:"Turbo",unit:"bar",dp:2},{id:"05",name:"Líquido",unit:"°C",dp:0},{id:"hex7A",name:"PID 7A (bruto)",unit:"",dp:0}];
+test("linha só com o que foi lido, vírgula decimal",()=>assert.strictEqual(C.recLine(12.34,0,COLS,{"0C":1726.25,"boost":0.5,"hex7A":"0700AA"}),"12,3;;1726;0,50;;0700AA"));
+test("linha com marca e zero não fica vazio",()=>assert.strictEqual(C.recLine(1,2,COLS,{"0C":0}),"1,0;2;0;;;"));
+test("CSV com cabeçalho de contexto",()=>{
+  const l=C.recCsv(["Carro: A4","Avarias: P0299"],COLS,["1,0;;800;;;"]).split("\n");
+  assert.deepStrictEqual(l,["# Carro: A4","# Avarias: P0299","tempo_s;marca;Rotações (rpm);Turbo (bar);Líquido (°C);PID 7A (bruto)","1,0;;800;;;"]);
+});
 
 console.log((n-fail)+"/"+n+" testes passaram");
 process.exit(fail?1:0);

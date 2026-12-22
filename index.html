@@ -18,6 +18,8 @@ header h1 small{font-size:12px;color:var(--mut);font-weight:400;margin-left:4px}
 .pill{font-size:13px;min-height:44px;padding:0 4px;border:0;background:none;color:var(--mut);display:flex;align-items:center;gap:8px}
 .pill::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mut)}
 .pill.on{color:var(--tx)}.pill.on::before{background:var(--ac)}
+.pill.rec::before{background:var(--bad)}
+.recitem{border-top:1px solid var(--line);padding:12px 0}.recitem .row{margin-top:8px}.recitem button{font-size:14px;padding:8px}
 main{padding:4px calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));max-width:720px;margin:0 auto}
 section{display:none}section.act{display:block}
 .card{background:var(--surf);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:12px}
@@ -77,6 +79,7 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .dcell .dl{position:relative;min-height:44px;display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mut)}
 .dcell select{position:absolute;inset:0;opacity:0;padding:0;min-height:44px}
 #drive{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}#drive.rot{padding:0 env(safe-area-inset-bottom) 0 env(safe-area-inset-top)}
+#driveMark{position:absolute;left:50%;top:50%;transform:translate(-50%,calc(-50% + 56px));background:var(--bg);border-radius:99px;width:48px;height:48px;padding:0;display:flex;align-items:center;justify-content:center}
 #driveClose{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--bg);border-radius:99px;width:48px;height:48px}
 .dtc{border-top:1px solid var(--line);padding:12px 0}
 .dtc b{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
@@ -113,6 +116,8 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
   </div>
   <div class="grid" id="keys"></div>
   <div class="row"><button id="btnLive" disabled>Iniciar leitura</button><button class="pri" id="btnDrive" disabled>Modo condução</button></div>
+  <div class="row"><button id="btnRec" disabled>Gravar viagem</button><button id="btnMark" hidden>Marcar momento</button></div>
+  <p class="mut" id="recInfo" role="status"></p>
 </section>
 
 <section id="s-dados">
@@ -151,6 +156,12 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
     <div class="row" style="margin:0"><button id="btnInfo" disabled>Ler informação</button></div>
     <div id="infoOut"></div>
     <label>Veículo (usado na pesquisa de cada código)<input id="vehicle" value="Audi A4 B8 2.0 TDI" autocomplete="off"></label>
+  </div>
+  <h3>Gravações de viagem</h3>
+  <div class="card">
+    <p class="mut" style="margin:0">Ficam guardadas neste telemóvel. Envia o ficheiro a quem o for analisar.</p>
+    <div id="recList"></div>
+    <textarea id="recBox" readonly style="display:none"></textarea>
   </div>
   <h3>Exportar</h3>
   <div class="card">
@@ -194,6 +205,7 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
 </div>
 <div id="drive" hidden>
   <div class="dgrid" id="dgrid"></div>
+  <button id="driveMark" hidden aria-label="Marcar momento"><svg class="ic" viewBox="0 0 24 24"><path d="M6 21V4h11l-2 4 2 4H6"/></svg></button>
   <button id="driveClose" aria-label="Sair do modo condução"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
 <div id="modal"><div class="box"><h2 id="mTitle"></h2><p id="mText"></p><div class="row"><button id="mNo">Cancelar</button><button class="dng" id="mYes">Confirmar</button></div></div></div>
@@ -524,6 +536,12 @@ function simRespond(cmd,t){
   if(m&&BY[m[1]]&&!simCleared){const d=BY[m[1]];return simFrame([0x42,parseInt(d.pid,16),0,...d.enc(d.sim(20))]);}
   return "NO DATA";
 }
+/* Gravação de viagem: os principais são pedidos em todos os ciclos, os outros um de cada vez */
+const REC_CORE=["0C","0D","0B","04","49","10"];
+const recPick=(core,others,n)=>others.length?[...core,others[n%others.length]]:core.slice();
+const recNum=(v,dp)=>v==null?"":typeof v==="string"?v:v.toFixed(dp).replace(".",",");
+const recLine=(t,mark,cols,fresh)=>[recNum(t,1),mark||"",...cols.map(c=>recNum(fresh[c.id],c.dp))].join(";");
+const recCsv=(info,cols,lines)=>[...info.map(l=>"# "+l),["tempo_s","marca",...cols.map(c=>c.name+(c.unit?" ("+c.unit+")":""))].join(";"),...lines].join("\n");
 //</CORE
 
 /* ---------- Interface e Bluetooth ---------- */
@@ -539,7 +557,7 @@ function errText(e){
 }
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
   supported:[],avail:[],raw:[],rawHex:{},vals:{},hist:{},mm:{},live:false,loop:0,rows:[],t0:0,simT0:0,wake:null,tab:"painel",
-  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"],lim:Object.assign({},LIMITS),trip:tripNew(),accel:accelNew()};
+  sheet:null,drive:false,fav:[],driveIds:["0D","0C","boost","05"],lim:Object.assign({},LIMITS),rec:null,info:null,trip:tripNew(),accel:accelNew()};
 
 /* ---------- Guardar no telemóvel ---------- */
 const load=(k,def)=>{try{const v=localStorage.getItem(k);return v==null?def:JSON.parse(v);}catch(e){return def;}};
@@ -566,10 +584,11 @@ function setStatus(msg,kind){
   const b=$("#statusBox");b.textContent=msg;b.style.color=kind==="bad"?"var(--bad)":"";
 }
 function setConn(on){
+  if(!on)recStop();
   S.connected=on;if(!on)S.ready=false;
   $("#pill").textContent=on?(S.sim?"simulador":"ligado"):"desligado";
   $("#pill").className="pill"+(on?" on":"");
-  ["btnLive","btnDrive","btnDtc","btnFreeze","btnMon","btnClear","btnInfo","btnSend","btnDisc"].forEach(i=>$("#"+i).disabled=!on);
+  ["btnLive","btnDrive","btnRec","btnDtc","btnFreeze","btnMon","btnClear","btnInfo","btnSend","btnDisc"].forEach(i=>$("#"+i).disabled=!on);
   $("#btnConnect").disabled=on;$("#btnSim").disabled=on;
   $("#connectCard").style.display=on?"none":"";
   if(!on){
@@ -718,7 +737,7 @@ async function doConnect(sim){
     S.connected=true;
     const info=await initElm();
     await findSignals();
-    setConn(true);S.ready=true;buildViews();
+    S.info=info;setConn(true);S.ready=true;buildViews();
     $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+", protocolo "+info.proto+", "+S.supported.length+" PIDs declarados pelo carro.";
     setStatus("");
     wakeOn();startLive();
@@ -785,6 +804,120 @@ function fmt(id,v){
   if(d.time)return fmtTime(v);
   return v.toFixed(d.dp).replace(".",",");
 }
+
+/* ---------- Gravação de viagem ---------- */
+const REC_CHUNK=60;
+const recIndex=()=>load("obd-recs",[]);
+const recKey=(id,n)=>"obd-rec-"+id+"-"+n;
+/* grava o bloco atual e o índice; false se o telemóvel não aceitar mais */
+function recFlush(){
+  const r=S.rec;if(!r||r.full)return false;
+  try{
+    localStorage.setItem(recKey(r.id,r.chunk),JSON.stringify(r.lines.slice(r.chunk*REC_CHUNK)));
+    const list=recIndex().filter(x=>x.id!==r.id);
+    list.unshift({id:r.id,date:r.date,sec:Math.round((Date.now()-r.t0)/1000),rows:r.lines.length,chunks:r.chunk+1,info:r.info,cols:r.cols});
+    localStorage.setItem("obd-recs",JSON.stringify(list));
+    return true;
+  }catch(e){return false;}
+}
+const recLines=r=>{
+  if(S.rec&&S.rec.id===r.id)return S.rec.lines;
+  if(r.lines)return r.lines;
+  const out=[];for(let i=0;i<r.chunks;i++)out.push(...load(recKey(r.id,i),[]));return out;
+};
+const recText=r=>recCsv(r.info,r.cols,recLines(r));
+let recMem=[];/* gravações que não couberam no armazenamento: só até fechar a página */
+async function recStart(){
+  if(S.rec||!S.connected)return;
+  $("#btnRec").disabled=true;$("#recInfo").textContent="A preparar a gravação...";
+  const dtc=async(m,p)=>{try{return decodeDtcs(await send(m,8000),p).join(", ")||"nenhuma";}catch(e){return "não lidas";}};
+  const conf=await dtc("03","43"),pend=await dtc("07","47");
+  $("#btnRec").disabled=!S.connected;
+  if(!S.connected){$("#recInfo").textContent="";return;}
+  const sigs=availIds().filter(id=>!id.startsWith("trip.")&&!id.startsWith("raw")&&id!=="acc");
+  const cols=sigs.map(id=>{const d=meta(id);return {id,name:d.name+(d.calc?" calc.":""),unit:d.unit,dp:d.dp};});
+  const comps=COMPOSITES.filter(c=>hasPid(c.pid));
+  comps.forEach(c=>cols.push({id:"hex"+c.pid,name:"PID "+c.pid+" (bruto)",unit:"",dp:0}));
+  const pids=[...new Set([...sigs.filter(id=>!CALC.some(c=>c.id===id)).flatMap(id=>meta(id).needs),...comps.map(c=>c.pid)])];
+  const core=REC_CORE.filter(p=>pids.includes(p)),now=new Date();
+  S.rec={id:now.getTime(),t0:now.getTime(),date:now.toLocaleString("pt-PT"),cols,core,others:pids.filter(p=>!core.includes(p)),
+    n:0,fresh:{},lines:[],chunk:0,mark:0,pending:0,lastRow:0,full:false,
+    info:["OBD Carista v6"+(S.sim?" (SIMULADOR, dados falsos)":""),"Início: "+now.toLocaleString("pt-PT"),"Veículo: "+$("#vehicle").value,
+      "Protocolo: "+((S.info&&S.info.proto)||"?"),"PIDs declarados: "+S.supported.map(hex2).join(" "),
+      "Avarias confirmadas no início: "+conf,"Avarias pendentes no início: "+pend,
+      "Célula vazia = não foi lido nesse segundo. Marca = momento assinalado pelo condutor."]};
+  wakeOn();startLive();recUi();
+}
+/* chamado em cada ciclo de leitura: no máximo uma linha por segundo */
+function recTick(){
+  const r=S.rec,now=Date.now();if(!r||now-r.lastRow<1000)return;
+  if(!Object.keys(r.fresh).length)return;
+  CALC.forEach(c=>{if(c.needs.some(p=>r.fresh[p]!=null)){const v=c.fn(S.vals);if(v!=null)r.fresh[c.id]=v;}});
+  r.lines.push(recLine((now-r.t0)/1000,r.pending,r.cols,r.fresh));
+  r.fresh={};r.pending=0;r.lastRow=now;
+  if(r.lines.length%5===0||r.lines.length%REC_CHUNK===0){
+    if(!r.full&&!recFlush())r.full=true;
+    if(r.lines.length%REC_CHUNK===0)r.chunk++;
+  }
+  recUi();
+}
+function recStop(){
+  const r=S.rec;if(!r)return;
+  r.chunk=Math.floor(Math.max(r.lines.length-1,0)/REC_CHUNK);
+  const saved=r.lines.length>0&&!r.full&&recFlush();
+  S.rec=null;
+  if(r.lines.length&&!saved)recMem.unshift({id:r.id,date:r.date,sec:Math.round((Date.now()-r.t0)/1000),rows:r.lines.length,info:r.info,cols:r.cols,lines:r.lines});
+  recUi();
+  $("#recInfo").textContent=!r.lines.length?"Gravação vazia: não houve leituras.":saved?"Gravação guardada. Está em Mais.":
+    "O telemóvel não aceitou guardar. Envia-a em Mais antes de fechares a página.";
+  renderRecs();
+}
+function recMark(){const r=S.rec;if(!r)return;r.pending=++r.mark;$("#recInfo").textContent="Momento "+r.mark+" assinalado.";}
+function recUi(){
+  const r=S.rec,on=!!r;
+  $("#btnRec").textContent=on?"Parar gravação":"Gravar viagem";
+  $("#btnMark").hidden=!on;$("#driveMark").hidden=!on;
+  $("#pill").classList.toggle("rec",on);
+  if(S.connected)$("#pill").textContent=on?"a gravar":S.sim?"simulador":"ligado";
+  if(on)$("#recInfo").textContent="A gravar "+fmtTime((Date.now()-r.t0)/1000)+(r.mark?", "+r.mark+" momento(s) assinalado(s)":"")+
+    (r.full?". Memória cheia: pára e envia antes de fechares.":". Mantém a app aberta e o ecrã ligado.");
+}
+const recName=r=>"viagem-"+new Date(r.id).toISOString().slice(0,16).replace(/[:T]/g,"-")+".csv";
+/* partilha o ficheiro; se o browser não deixar, descarrega; o botão Copiar é o último recurso */
+async function recShare(r){
+  const text=recText(r),name=recName(r);
+  try{
+    const file=new File(["\ufeff"+text],name,{type:"text/csv"});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return;}
+  }catch(e){if(e&&e.name==="AbortError")return;}
+  const a=el("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv"}));a.download=name;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+async function recCopy(r,btn){
+  const box=$("#recBox");box.value=recText(r);box.style.display="block";box.select();
+  try{await navigator.clipboard.writeText(box.value);flash(btn,"Copiado");}catch(e){}
+}
+async function recDelete(r){
+  if(!await confirmBox("Apagar gravação?","A gravação de "+r.date+" deixa de existir neste telemóvel.","Apagar"))return;
+  recMem=recMem.filter(x=>x.id!==r.id);
+  try{
+    for(let i=0;i<(r.chunks||0);i++)localStorage.removeItem(recKey(r.id,i));
+    localStorage.setItem("obd-recs",JSON.stringify(recIndex().filter(x=>x.id!==r.id)));
+  }catch(e){}
+  $("#recBox").style.display="none";renderRecs();
+}
+function renderRecs(){
+  const box=$("#recList");box.textContent="";
+  const list=[...recMem,...recIndex().filter(x=>!S.rec||x.id!==S.rec.id)];
+  if(!list.length){box.appendChild(el("p","mut","Ainda não há gravações. Começa uma no separador Painel."));return;}
+  list.forEach(r=>{
+    const d=el("div","recitem");d.appendChild(el("div","",r.date));d.appendChild(el("div","mut",fmtTime(r.sec)+", "+r.rows+" linhas"));
+    const row=el("div","row");
+    [["Enviar ficheiro",b=>recShare(r)],["Copiar",b=>recCopy(r,b)],["Apagar",b=>recDelete(r)]].forEach(([txt,fn])=>{const b=el("button",txt==="Apagar"?"dng":"",txt);b.onclick=()=>fn(b);row.appendChild(b);});
+    d.appendChild(row);box.appendChild(d);
+  });
+}
+window.addEventListener("pagehide",()=>{if(S.rec&&!S.rec.full)recFlush();});
 
 /* ---------- Ecrãs ---------- */
 const KEYS=[["05","Líquido"],["5C","Óleo"],["boost","Turbo"],["batt","Bateria"]];
@@ -892,6 +1025,7 @@ function refreshAll(){
 }
 function setVal(id,v){
   if(!S.connected)return;/* resposta que chegou depois de desligar */
+  if(S.rec&&v!=null)S.rec.fresh[id]=v;
   if(v==null)delete S.vals[id];
   else{
     S.vals[id]=v;
@@ -1000,6 +1134,7 @@ async function readPid(pid){
   const raw=await send("01"+pid);
   if(BY[pid]){setVal(pid,decodePid(raw,BY[pid]));return;}
   const def=CBY[pid],r=decodeComposite(raw,def);
+  if(S.rec&&r)S.rec.fresh["hex"+pid]=r.hex;
   if(S.raw.includes(pid)){S.rawHex[pid]=r?r.hex:null;show("raw"+pid);return;}
   def.signals.forEach(f=>{if(S.avail.includes(f.id))setVal(f.id,r&&r.values[f.id]!=null?r.values[f.id]:null);});
 }
@@ -1015,12 +1150,13 @@ async function liveLoop(run){
   while(S.live&&S.connected&&run===S.loop){
     const ids=[...new Set(visibleIds())];
     /* a velocidade é pedida para a viagem não perder distância, exceto em Mais (consola limpa) */
-    const quiet=!ids.length,trip=hasPid("0D")&&!(quiet&&S.tab==="mais");
-    const pids=[...new Set([...ids.flatMap(id=>meta(id).needs),...(trip?["0D"]:[])])];
+    const rec=S.rec?recPick(S.rec.core,S.rec.others,S.rec.n++):[];
+    const quiet=!ids.length&&!S.rec,trip=hasPid("0D")&&!(quiet&&S.tab==="mais");
+    const pids=[...new Set([...ids.flatMap(id=>meta(id).needs),...(trip?["0D"]:[]),...rec])];
     let asked=0;
     for(const pid of pids){
       if(!S.live||run!==S.loop)break;
-      if(last[pid]!=null&&n-last[pid]<(pid==="ATRV"?10:everyFor(pid)))continue;
+      if(!rec.includes(pid)&&last[pid]!=null&&n-last[pid]<(pid==="ATRV"?10:everyFor(pid)))continue;
       last[pid]=n;asked++;
       try{await readPid(pid);}
       catch(e){if(!S.connected)break;clearPid(pid);}
@@ -1032,6 +1168,7 @@ async function liveLoop(run){
       S.rows.push({ids:cols,row});if(S.rows.length>20000)S.rows.shift();
       if(S.rows.length===1)$("#btnCsv").disabled=false;
     }
+    recTick();
     n++;await sleep(quiet?1000:asked?20:150);
   }
   if(run===S.loop){S.live=false;$("#btnLive").textContent="Retomar leitura";}
@@ -1128,7 +1265,7 @@ function showTab(name){
   document.querySelectorAll("nav button").forEach(x=>{x.classList.toggle("act",x.dataset.t===name);x.setAttribute("aria-current",x.dataset.t===name?"page":"false");});
   document.querySelectorAll("section").forEach(s=>s.classList.toggle("act",s.id==="s-"+name));
   window.scrollTo(0,0);
-  if(name==="mais"){logDirty=true;renderLog();}
+  if(name==="mais"){logDirty=true;renderLog();renderRecs();}
   refreshAll();
 }
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>showTab(b.dataset.t));
@@ -1138,7 +1275,9 @@ $("#btnSim").onclick=()=>doConnect(true);
 $("#btnDisc").onclick=doDisconnect;
 $("#connLog").addEventListener("toggle",()=>{const p=$("#log2");p.scrollTop=p.scrollHeight;});
 $("#btnLive").onclick=()=>S.live?stopLive():startLive();
-$("#btnDrive").onclick=openDrive;$("#driveClose").onclick=closeDrive;
+$("#btnDrive").onclick=openDrive;
+$("#btnRec").onclick=()=>S.rec?recStop():recStart();
+$("#btnMark").onclick=recMark;$("#driveMark").onclick=recMark;$("#driveClose").onclick=closeDrive;
 $("#shClose").onclick=closeSheet;$("#shFav").onclick=toggleFav;
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeSheet();closeDrive();}});
 const flash=(b,txt)=>{const o=b.textContent;b.textContent=txt;setTimeout(()=>b.textContent=o,1500);};
