@@ -82,6 +82,7 @@ svg.ic{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.5;str
 .dtc b{font-size:20px;font-weight:500;font-variant-numeric:tabular-nums}
 a{color:var(--ac)}.dtc a{display:inline-flex;align-items:center;min-height:44px;font-size:14px}
 .tag{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mut);margin-left:8px;font-weight:400}
+summary{min-height:44px;display:flex;align-items:center;gap:8px;color:var(--ac);font-size:14px;cursor:pointer;margin-top:4px}
 pre{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px;font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;max-height:40vh;overflow:auto;margin:12px 0 0}
 input,textarea,select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:10px 12px;width:100%;min-height:48px}
 textarea{font:12px ui-monospace,Menlo,monospace;min-height:120px;margin-top:12px}
@@ -143,7 +144,7 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
   <div class="card">
     <p class="mut" id="connInfo" style="margin:0">Sem ligação. Liga no separador Painel.</p>
     <div class="row"><button id="btnDisc" disabled>Desligar</button><button id="btnLog2Copy">Copiar registo</button></div>
-    <pre id="log2"></pre>
+    <details id="connLog"><summary>Ver registo da ligação</summary><pre id="log2"></pre></details>
   </div>
   <h3>Carro</h3>
   <div class="card">
@@ -1135,6 +1136,7 @@ $("#pill").onclick=()=>showTab(S.connected?"mais":"painel");
 $("#btnConnect").onclick=()=>doConnect(false);
 $("#btnSim").onclick=()=>doConnect(true);
 $("#btnDisc").onclick=doDisconnect;
+$("#connLog").addEventListener("toggle",()=>{const p=$("#log2");p.scrollTop=p.scrollHeight;});
 $("#btnLive").onclick=()=>S.live?stopLive():startLive();
 $("#btnDrive").onclick=openDrive;$("#driveClose").onclick=closeDrive;
 $("#shClose").onclick=closeSheet;$("#shFav").onclick=toggleFav;
