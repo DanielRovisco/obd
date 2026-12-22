@@ -142,24 +142,110 @@ label input,label select{margin-top:4px;color:var(--tx);font-size:16px}
 //<CORE
 const hex2=n=>n.toString(16).toUpperCase().padStart(2,"0");
 const T=(pid,name,unit,bytes,dp,dec,enc,sim)=>({pid,name,unit,bytes,dp,dec,enc,sim});
+/* Condução simulada: ciclo de 60 s (parado, arranque até 110 km/h, cruzeiro, travagem) */
+function drive(t){
+  const c=((t%60)+60)%60;
+  const v=c<6?0:c<24?(c-6)*110/18:c<40?110+3*Math.sin((c-24)/3):c<52?110*(52-c)/12:0;
+  const load=c<6||c>=52?16:c<24?82:c<40?38:8;
+  const ratio=v<22?125:v<38?68:v<58?46:v<78?33:v<98?26:22;
+  return {v,load,rpm:v<1?830+12*Math.sin(t*2):Math.max(900,v*ratio),map:101+load*1.35,pedal:c>=40&&c<52?0:load<20?0:load*0.8};
+}
+const u16=v=>{const r=Math.max(0,Math.min(65535,Math.round(v)));return[r>>8,r&255];};
+const u32=v=>{const r=Math.max(0,Math.round(v))>>>0;return[r>>>24,(r>>>16)&255,(r>>>8)&255,r&255];};
+const pct=v=>[v*255/100];
+const temp=v=>[v+40];
+
+/* GRUPOS e PIDs simples */
+const GROUPS=["Motor","Ar e Turbo","Combustível","Temperaturas","Escape e DPF","Elétrico","Viagem"];
 const PIDS=[
- T("04","Carga do motor","%",1,0,a=>a*100/255,v=>[v*255/100],t=>25+15*Math.sin(t/3)),
- T("05","Temp. líquido","°C",1,0,a=>a-40,v=>[v+40],t=>86+3*Math.sin(t/20)),
- T("0B","Pressão coletor (MAP)","kPa",1,0,a=>a,v=>[v],t=>140+60*Math.sin(t/4)),
- T("0C","Rotações","rpm",2,0,(a,b)=>(a*256+b)/4,v=>{const r=Math.round(v*4);return[r>>8,r&255];},t=>1700+900*Math.sin(t/5)),
- T("0D","Velocidade","km/h",1,0,a=>a,v=>[v],t=>60+40*Math.sin(t/8)),
- T("0F","Temp. ar admissão","°C",1,0,a=>a-40,v=>[v+40],t=>34+2*Math.sin(t/15)),
- T("10","Fluxo de ar (MAF)","g/s",2,1,(a,b)=>(a*256+b)/100,v=>{const r=Math.round(v*100);return[r>>8,r&255];},t=>18+10*Math.sin(t/4)),
- T("11","Acelerador","%",1,0,a=>a*100/255,v=>[v*255/100],t=>22+15*Math.sin(t/4)),
- T("23","Pressão do rail","kPa",2,0,(a,b)=>(a*256+b)*10,v=>{const r=Math.round(v/10);return[r>>8,r&255];},t=>40000+8000*Math.sin(t/6)),
+ T("04","Carga do motor","%",1,0,a=>a*100/255,pct,t=>drive(t).load),
+ T("05","Temp. líquido","°C",1,0,a=>a-40,temp,t=>88+3*Math.sin(t/20)),
+ T("0B","Pressão coletor (MAP)","kPa",1,0,a=>a,v=>[v],t=>drive(t).map),
+ T("0C","Rotações","rpm",2,0,(a,b)=>(a*256+b)/4,v=>u16(v*4),t=>drive(t).rpm),
+ T("0D","Velocidade","km/h",1,0,a=>a,v=>[v],t=>drive(t).v),
+ T("0F","Temp. ar admissão","°C",1,0,a=>a-40,temp,t=>34+2*Math.sin(t/15)),
+ T("10","Fluxo de ar (MAF)","g/s",2,1,(a,b)=>(a*256+b)/100,v=>u16(v*100),t=>8+drive(t).rpm*drive(t).load/6000),
+ T("11","Acelerador","%",1,0,a=>a*100/255,pct,t=>12+drive(t).pedal*0.8),
+ T("1F","Tempo com motor ligado","s",2,0,(a,b)=>a*256+b,u16,t=>420+t),
+ T("21","Distância com luz de avaria","km",2,0,(a,b)=>a*256+b,u16,t=>48),
+ T("23","Pressão do rail","kPa",2,0,(a,b)=>(a*256+b)*10,v=>u16(v/10),t=>30000+drive(t).load*900),
+ T("2C","EGR pedida","%",1,0,a=>a*100/255,pct,t=>Math.max(0,45-drive(t).load/2)),
+ T("2D","Erro EGR","%",1,1,a=>a*100/128-100,v=>[(v+100)*128/100],t=>3*Math.sin(t/7)),
+ T("2F","Nível de combustível","%",1,0,a=>a*100/255,pct,t=>62-t/600),
+ T("30","Aquecimentos desde a limpeza","",1,0,a=>a,v=>[v],t=>23),
+ T("31","Distância desde a limpeza","km",2,0,(a,b)=>a*256+b,u16,t=>812+t/120),
  T("33","Pressão barométrica","kPa",1,0,a=>a,v=>[v],t=>101),
- T("42","Tensão do módulo","V",2,1,(a,b)=>(a*256+b)/1000,v=>{const r=Math.round(v*1000);return[r>>8,r&255];},t=>14.1),
- T("46","Temp. ambiente","°C",1,0,a=>a-40,v=>[v+40],t=>12),
- T("5C","Temp. óleo","°C",1,0,a=>a-40,v=>[v+40],t=>92+2*Math.sin(t/25)),
- T("5E","Consumo","L/h",2,1,(a,b)=>(a*256+b)/20,v=>{const r=Math.round(v*20);return[r>>8,r&255];},t=>4+2*Math.sin(t/5))
+ T("3C","Temp. catalisador","°C",2,0,(a,b)=>(a*256+b)/10-40,v=>u16((v+40)*10),t=>280+drive(t).load*2),
+ T("42","Tensão do módulo","V",2,1,(a,b)=>(a*256+b)/1000,v=>u16(v*1000),t=>14.1+0.1*Math.sin(t/9)),
+ T("46","Temp. ambiente","°C",1,0,a=>a-40,temp,t=>12),
+ T("49","Pedal do acelerador D","%",1,0,a=>a*100/255,pct,t=>15+drive(t).pedal*0.7),
+ T("4A","Pedal do acelerador E","%",1,0,a=>a*100/255,pct,t=>8+drive(t).pedal*0.35),
+ T("4D","Tempo com luz de avaria","min",2,0,(a,b)=>a*256+b,u16,t=>95),
+ T("5C","Temp. óleo","°C",1,0,a=>a-40,temp,t=>94+2*Math.sin(t/25)),
+ T("5D","Avanço de injeção","°",2,1,(a,b)=>(a*256+b)/128-210,v=>u16((v+210)*128),t=>2+drive(t).load/12),
+ T("5E","Consumo","L/h",2,1,(a,b)=>(a*256+b)/20,v=>u16(v*20),t=>0.7+drive(t).load*drive(t).rpm/18000),
+ T("61","Binário pedido","%",1,0,a=>a-125,v=>[v+125],t=>drive(t).load),
+ T("62","Binário real","%",1,0,a=>a-125,v=>[v+125],t=>drive(t).load*0.97),
+ T("63","Binário de referência","Nm",2,0,(a,b)=>a*256+b,u16,t=>320),
+ T("A6","Odómetro","km",4,1,(a,b,c,d)=>((a*16777216)+(b<<16)+(c<<8)+d)/10,v=>u32(v*10),t=>184320+t/120)
 ];
-PIDS.forEach(d=>{d.every=["33","46","5C","42"].includes(d.pid)?10:1;});
+const PID_GROUP={"Motor":["04","0C","0D","11","1F","49","4A","61","62","63"],"Ar e Turbo":["0B","10","2C","2D","33"],
+  "Combustível":["23","2F","5D","5E"],"Temperaturas":["05","0F","46","5C"],"Escape e DPF":["3C"],"Elétrico":["42"],"Viagem":["21","30","31","4D","A6"]};
+/* Com que frequência pedir cada PID (1 = todos os ciclos) */
+const EVERY_FAST=["0B","0C","0D"],EVERY_SLOW=["05","0F","1F","21","2F","30","31","33","3C","42","46","4D","5C","63","A6","75","77","78","7A","7B","7C","8B"];
+const everyFor=pid=>EVERY_FAST.includes(pid)?1:EVERY_SLOW.includes(pid)?10:2;
+PIDS.forEach(d=>{d.every=everyFor(d.pid);d.group=GROUPS.find(g=>PID_GROUP[g].includes(d.pid));});
 const BY=Object.fromEntries(PIDS.map(d=>[d.pid,d]));
+
+/* PIDs compostos (SAE J1979): o byte A diz que sensores existem (um bit cada).
+   F(chave, bit de A, posição (A = 0), nº de bytes, escala, offset, nome, unidade, casas, grupo, extra) */
+const F=(key,bit,start,len,scale,off,name,unit,dp,group,x)=>Object.assign({key,bit,start,len,scale,off,name,unit,dp,group},x);
+const AT="Ar e Turbo",TE="Temperaturas",ED="Escape e DPF",P100=100/255,P128=100/128;
+const COMPOSITES=[
+ {pid:"69",name:"EGR",bytes:7,signals:[
+   F("acmd",0,1,1,P100,0,"EGR A pedida","%",0,AT),F("aact",1,2,1,P100,0,"EGR A real","%",0,AT),F("aerr",2,3,1,P128,-100,"Erro EGR A","%",1,AT),
+   F("bcmd",3,4,1,P100,0,"EGR B pedida","%",0,AT),F("bact",4,5,1,P100,0,"EGR B real","%",0,AT),F("berr",5,6,1,P128,-100,"Erro EGR B","%",1,AT)]},
+ {pid:"73",name:"Pressão de escape",bytes:5,signals:[
+   F("b1",0,1,2,0.01,0,"Pressão de escape 1","kPa",1,ED),F("b2",1,3,2,0.01,0,"Pressão de escape 2","kPa",1,ED)]},
+ {pid:"74",name:"Rotação do turbo",bytes:5,signals:[
+   F("a",0,1,2,10,0,"Rotação do turbo A","rpm",0,AT),F("b",1,3,2,10,0,"Rotação do turbo B","rpm",0,AT)]},
+ {pid:"75",name:"Temperaturas do turbo",bytes:7,signals:[
+   F("cin",0,1,1,1,-40,"Turbo: ar à entrada","°C",0,TE),F("cout",1,2,1,1,-40,"Turbo: ar à saída","°C",0,TE),
+   F("tin",2,3,2,0.1,-40,"Turbina: entrada","°C",0,TE),F("tout",3,5,2,0.1,-40,"Turbina: saída","°C",0,TE)]},
+ {pid:"77",name:"Temp. intercooler",bytes:5,signals:[1,2,3,4].map(i=>F("s"+i,i-1,i,1,1,-40,"Intercooler "+i,"°C",0,TE))},
+ {pid:"78",name:"Temp. gases de escape",bytes:9,signals:[1,2,3,4].map(i=>F("s"+i,i-1,2*i-1,2,0.1,-40,"Escape sensor "+i,"°C",0,ED))},
+ ...["7A","7B"].map((pid,n)=>({pid,name:"Pressão do DPF "+(n+1),bytes:7,signals:[
+   F("dp",0,1,2,0.01,0,"DPF "+(n+1)+": diferença de pressão","kPa",2,ED,{signed:true}),
+   F("in",1,3,2,0.01,0,"DPF "+(n+1)+": pressão entrada","kPa",1,ED),F("out",2,5,2,0.01,0,"DPF "+(n+1)+": pressão saída","kPa",1,ED)]})),
+ {pid:"7C",name:"Temp. do DPF",bytes:9,signals:[
+   F("in1",0,1,2,0.1,-40,"DPF 1: temp. entrada","°C",0,ED),F("out1",1,3,2,0.1,-40,"DPF 1: temp. saída","°C",0,ED),
+   F("in2",2,5,2,0.1,-40,"DPF 2: temp. entrada","°C",0,ED),F("out2",3,7,2,0.1,-40,"DPF 2: temp. saída","°C",0,ED)]},
+ {pid:"8B",name:"Pós-tratamento",bytes:7,signals:[
+   F("state",0,1,1,1,0,"Regeneração do DPF","",0,ED,{mask:1,labels:["parada","em curso"]}),
+   F("type",1,1,1,1,0,"Tipo de regeneração","",0,ED,{mask:2,labels:["passiva","ativa"]}),
+   F("trig",4,2,1,P100,0,"DPF: nível para regenerar","%",0,ED),
+   F("time",5,3,2,1,0,"Intervalo médio entre regenerações","min",0,ED),
+   F("dist",6,5,2,1,0,"Distância média entre regenerações","km",0,ED)]}
+];
+COMPOSITES.forEach(c=>{c.every=everyFor(c.pid);c.signals.forEach(f=>{f.id=c.pid+"."+f.key;f.pid=c.pid;});});
+const CBY=Object.fromEntries(COMPOSITES.map(c=>[c.pid,c]));
+/* Lista única de leituras: PIDs simples e sensores dos compostos */
+const SIGNALS=[...PIDS.map(d=>({id:d.pid,pid:d.pid,name:d.name,unit:d.unit,dp:d.dp,group:d.group})),...COMPOSITES.flatMap(c=>c.signals)];
+const SIG=Object.fromEntries(SIGNALS.map(s=>[s.id,s]));
+
+/* Valores dos compostos no simulador */
+const SIMC={
+ "69.acmd":t=>Math.max(0,45-drive(t).load/2),"69.aact":t=>Math.max(0,44-drive(t).load/2),"69.aerr":t=>2*Math.sin(t/7),
+ "73.b1":t=>103+drive(t).load*1.1,"73.b2":t=>101,
+ "74.a":t=>20000+drive(t).load*1800,"74.b":t=>0,
+ "75.cin":t=>22,"75.cout":t=>60+drive(t).load,"75.tin":t=>300+drive(t).load*4,"75.tout":t=>240+drive(t).load*3,
+ "77.s1":t=>38+drive(t).load/5,"77.s2":t=>36,
+ "78.s1":t=>310+drive(t).load*4,"78.s2":t=>280+drive(t).load*2.5,"78.s3":t=>250+drive(t).load*2,
+ "7A.dp":t=>0.4+drive(t).load/18,"7A.in":t=>102+drive(t).load/18,"7A.out":t=>101.3,
+ "7B.dp":t=>0.3,"7B.in":t=>101.6,"7B.out":t=>101.3,
+ "7C.in1":t=>260+drive(t).load*2,"7C.out1":t=>240+drive(t).load*1.8,
+ "8B.state":t=>(t%90)>60?1:0,"8B.type":t=>(t%90)>60?1:0,"8B.trig":t=>55,"8B.time":t=>380,"8B.dist":t=>420
+};
 
 const DTC_DB={
 P2014:"Sensor de posição dos flaps do coletor de admissão (banco 1): circuito",P2015:"Sensor de posição dos flaps do coletor de admissão (banco 1): desempenho",P2016:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal baixo",P2017:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal alto",P2018:"Sensor de posição dos flaps do coletor de admissão (banco 1): sinal intermitente",
@@ -196,24 +282,26 @@ function describeDtc(c){
 
 function cleanLines(raw){
   const lines=[],status=[];
+  let len=0;
   String(raw).split(/[\r\n]+/).forEach(l=>{
     const t=l.trim().toUpperCase(); if(!t)return;
     if(/[^0-9A-F:\s]/.test(t)){status.push(t);return;}
     let s=t.replace(/\s/g,""),cont=false;
     const m=s.match(/^([0-9A-F]):(.*)$/);
     if(m){cont=m[1]!=="0";s=m[2];}
-    else if(/^[0-9A-F]{3}$/.test(s))return;
-    lines.push({hex:s,cont});
+    else if(/^[0-9A-F]{3}$/.test(s)){len=parseInt(s,16);return;}
+    lines.push({hex:s,cont,len:cont?0:len});len=0;
   });
   return {lines,status};
 }
 function payloads(raw,prefix){
-  const {lines}=cleanLines(raw),res=[];
+  const {lines}=cleanLines(raw),res=[],max=[];
   for(const l of lines){
-    if(!l.cont&&l.hex.startsWith(prefix))res.push(l.hex);
+    if(!l.cont&&l.hex.startsWith(prefix)){res.push(l.hex);max.push(l.len);}
     else if(l.cont&&res.length)res[res.length-1]+=l.hex;
   }
-  return res;
+  /* respostas CAN longas declaram o tamanho ("00A"): corta o enchimento do fim */
+  return res.map((h,i)=>max[i]?h.slice(0,max[i]*2):h);
 }
 function dtcFromWord(w){
   const v=parseInt(w,16);
@@ -233,13 +321,28 @@ function decodePid(raw,def,mode){
   const pre=mode+def.pid+(mode==="42"?"00":"");
   const ps=payloads(raw,pre); if(!ps.length)return null;
   const d=ps[0].slice(pre.length); if(d.length<def.bytes*2)return null;
-  const a=parseInt(d.substr(0,2),16),b=def.bytes>1?parseInt(d.substr(2,2),16):0;
-  return def.dec(a,b);
+  const bytes=[];for(let i=0;i<def.bytes;i++)bytes.push(parseInt(d.substr(i*2,2),16));
+  return def.dec(...bytes);
+}
+/* Devolve {hex, values:{id:valor|null}} só com os sensores que o byte A declara; null sem resposta */
+function decodeComposite(raw,def){
+  const pre="41"+def.pid,ps=payloads(raw,pre); if(!ps.length)return null;
+  const hex=ps[0].slice(pre.length); if(hex.length<2)return null;
+  const b=(hex.match(/../g)||[]).map(x=>parseInt(x,16)),values={};
+  for(const f of def.signals){
+    if(!(b[0]&(1<<f.bit)))continue;
+    if(b.length<f.start+f.len){values[f.id]=null;continue;}
+    let n=0;for(let i=0;i<f.len;i++)n=n*256+b[f.start+i];
+    if(f.signed&&n>=Math.pow(256,f.len)/2)n-=Math.pow(256,f.len);
+    values[f.id]=f.mask?((n&f.mask)?1:0):n*f.scale+f.off;
+  }
+  return {hex,values};
 }
 function parseSupported(raw,base){
-  const ps=payloads(raw,"41"+hex2(base)); if(!ps.length)return [];
-  const d=ps[0].slice(4); if(d.length<8)return [];
-  const mask=parseInt(d.substr(0,8),16)>>>0,out=[];
+  /* várias centralinas podem responder: junta os bits de todas */
+  let mask=0;
+  payloads(raw,"41"+hex2(base)).forEach(p=>{const d=p.slice(4);if(d.length>=8)mask=(mask|parseInt(d.substr(0,8),16))>>>0;});
+  const out=[];
   for(let i=0;i<32;i++)if((mask&(1<<(31-i)))!==0)out.push(base+i+1);
   return out;
 }
@@ -266,19 +369,42 @@ function decodeReadiness(raw){
 
 /* Simulador */
 let simCleared=false;
+const simReset=()=>{simCleared=false;};
 function buildMask(base){
+  const all=[...PIDS,...COMPOSITES].map(d=>parseInt(d.pid,16));
   let m=0;
-  PIDS.forEach(d=>{const p=parseInt(d.pid,16);if(p>base&&p<=base+32)m|=(1<<(32-(p-base)));});
-  if(PIDS.some(d=>parseInt(d.pid,16)>base+32))m|=1;
+  all.forEach(p=>{if(p>base&&p<=base+32)m|=(1<<(32-(p-base)));});
+  if(all.some(p=>p>base+32))m|=1;
   return (m>>>0).toString(16).toUpperCase().padStart(8,"0").replace(/../g,"$& ").trim();
+}
+/* Acima de 7 bytes o ELM327 parte a resposta em linhas numeradas, como no CAN */
+function simFrame(bytes){
+  const h=bytes.map(x=>hex2(Math.max(0,Math.min(255,Math.round(x)))));
+  if(h.length<=7)return h.join(" ");
+  const out=[h.length.toString(16).toUpperCase().padStart(3,"0"),"0: "+h.slice(0,6).join(" ")];
+  for(let i=6,n=1;i<h.length;i+=7,n++){const row=h.slice(i,i+7);while(row.length<7)row.push("AA");out.push((n%16).toString(16).toUpperCase()+": "+row.join(" "));}
+  return out.join("\r");
+}
+function simComposite(def,t){
+  const data=new Array(def.bytes).fill(0);
+  def.signals.forEach(f=>{
+    if(!SIMC[f.id])return;
+    data[0]|=1<<f.bit;
+    const v=SIMC[f.id](t);
+    if(f.mask){if(v)data[f.start]|=f.mask;return;}
+    let n=Math.round((v-f.off)/f.scale);
+    if(n<0)n+=Math.pow(256,f.len);
+    for(let i=f.len-1;i>=0;i--){data[f.start+i]=n%256;n=Math.floor(n/256);}
+  });
+  return simFrame([0x41,parseInt(def.pid,16),...data]);
 }
 function simRespond(cmd,t){
   const c=cmd.replace(/\s/g,"").toUpperCase();
   if(c==="ATZ")return "ELM327 v1.5";
-  if(c==="ATRV")return "12.6V";
+  if(c==="ATRV")return "14.1V";
   if(c==="ATDPN")return "A6";
   if(c.startsWith("AT"))return "OK";
-  if(/^01(00|20|40|60)$/.test(c)){const b=parseInt(c.slice(2),16);return "41 "+hex2(b)+" "+buildMask(b);}
+  if(/^01(00|20|40|60|80|A0|C0)$/.test(c)){const b=parseInt(c.slice(2),16);return "41 "+hex2(b)+" "+buildMask(b);}
   if(c==="0101")return simCleared?"41 01 00 0F 41 00":"41 01 82 0F 41 40";
   if(c==="03")return simCleared?"43 00":"43 02 02 99 20 02";
   if(c==="07")return "47 00";
@@ -287,9 +413,10 @@ function simRespond(cmd,t){
   if(c==="0902")return "014\r0: 49 02 01 57 41 55\r1: 5A 5A 5A 38 4B 58 58\r2: 41 30 30 30 30 30 31";
   if(c==="020200")return simCleared?"NO DATA":"42 02 00 02 99";
   let m=c.match(/^01([0-9A-F]{2})$/);
-  if(m&&BY[m[1]]){const d=BY[m[1]];return "41 "+d.pid+" "+d.enc(d.sim(t)).map(x=>hex2(Math.round(x))).join(" ");}
+  if(m&&BY[m[1]]){const d=BY[m[1]];return simFrame([0x41,parseInt(d.pid,16),...d.enc(d.sim(t))]);}
+  if(m&&CBY[m[1]])return simComposite(CBY[m[1]],t);
   m=c.match(/^02([0-9A-F]{2})00$/);
-  if(m&&BY[m[1]]&&!simCleared){const d=BY[m[1]];return "42 "+d.pid+" 00 "+d.enc(d.sim(0)).map(x=>hex2(Math.round(x))).join(" ");}
+  if(m&&BY[m[1]]&&!simCleared){const d=BY[m[1]];return simFrame([0x42,parseInt(d.pid,16),0,...d.enc(d.sim(20))]);}
   return "NO DATA";
 }
 //</CORE
@@ -306,7 +433,7 @@ function errText(e){
   return [e.name,e.message,e.code!=null?("código "+e.code):""].filter(Boolean).join(": ")||String(e);
 }
 const S={connected:false,sim:false,dev:null,rx:null,tx:null,write:null,pending:null,rxBuf:"",chain:Promise.resolve(),
-  supported:[],active:new Set(["0C","0D","05","04","0B","0F","42"]),vals:{},hist:{},live:false,rows:[],t0:0,simT0:0,wake:null,tab:"painel"};
+  supported:[],avail:[],raw:[],rawHex:{},active:new Set(["0C","0D","05","04","0B","0F","42"]),vals:{},hist:{},live:false,rows:[],t0:0,simT0:0,wake:null,tab:"painel"};
 
 function logLine(dir,txt){
   const pre=$("#log");pre.textContent+=dir+" "+txt+"\n";
@@ -445,7 +572,7 @@ async function initElm(){
     throw new Error("O carro não respondeu ("+(st||"sem dados")+"). Confirma que a ignição está ligada (posição II).");
   }
   S.supported=[];
-  for(const base of [0,0x20,0x40,0x60]){
+  for(const base of [0,0x20,0x40,0x60,0x80,0xA0,0xC0]){
     const r=base===0?raw:await send("01"+hex2(base),6000).catch(()=>"");
     const ps=parseSupported(r,base);S.supported.push(...ps);
     if(!ps.includes(base+32))break;
@@ -459,13 +586,13 @@ async function doConnect(sim){
   try{
     S.sim=!!sim;S.vals={};S.hist={};S.rows=[];
     if(sim){
-      S.simT0=Date.now();simCleared=false;
+      S.simT0=Date.now();simReset();
       S.write=async s=>{const cmd=s.replace(/\r/g,"").trim();setTimeout(()=>onData(simRespond(cmd,(Date.now()-S.simT0)/1000)+"\r\r>"),35);};
     }else await connectBle();
     S.connected=true;
     const info=await initElm();
-    setConn(true);buildChips();
-    $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+" · Protocolo "+info.proto+" · "+S.supported.length+" parâmetros disponíveis.";
+    await findSignals();setConn(true);buildChips();
+    $("#connInfo").textContent=(S.sim?"Simulador ativo. ":"")+"Adaptador: "+info.volt+" · Protocolo "+info.proto+" · "+S.supported.length+" PIDs declarados pelo carro.";
     setStatus("Ligado.");
     try{if(navigator.wakeLock)S.wake=await navigator.wakeLock.request("screen");}catch(e){}
   }catch(e){
@@ -483,18 +610,29 @@ function doDisconnect(){
 }
 
 /* ---------- Direto ---------- */
+const hasPid=pid=>S.supported.includes(parseInt(pid,16));
+/* Que leituras existem neste carro: nos compostos, o byte A diz que sensores estão presentes */
+async function findSignals(){
+  const ids=PIDS.filter(d=>hasPid(d.pid)).map(d=>d.id||d.pid);
+  S.raw=[];
+  for(const c of COMPOSITES){
+    if(!hasPid(c.pid))continue;
+    const r=decodeComposite(await send("01"+c.pid,5000).catch(()=>""),c);
+    if(r&&Object.keys(r.values).length)ids.push(...Object.keys(r.values));
+    else{S.raw.push(c.pid);S.rawHex[c.pid]=r?r.hex:null;}
+  }
+  S.avail=ids;
+}
 function buildChips(){
   const box=$("#chips");box.textContent="";
-  const avail=PIDS.filter(d=>S.supported.includes(parseInt(d.pid,16)));
-  const list=avail.length?avail:[];
-  S.active=new Set([...S.active].filter(p=>list.some(d=>d.pid===p)));
-  if(!S.active.size)list.slice(0,6).forEach(d=>S.active.add(d.pid));
-  list.forEach(d=>{
-    const b=el("button","chip"+(S.active.has(d.pid)?" on":""),d.name);
-    b.onclick=()=>{S.active.has(d.pid)?S.active.delete(d.pid):S.active.add(d.pid);b.classList.toggle("on");buildTiles();};
+  S.active=new Set([...S.active].filter(p=>S.avail.includes(p)));
+  if(!S.active.size)S.avail.slice(0,6).forEach(p=>S.active.add(p));
+  S.avail.forEach(id=>{
+    const b=el("button","chip"+(S.active.has(id)?" on":""),SIG[id].name);
+    b.onclick=()=>{S.active.has(id)?S.active.delete(id):S.active.add(id);b.classList.toggle("on");buildTiles();};
     box.appendChild(b);
   });
-  if(!list.length)box.appendChild(el("span","mut","O carro não indicou parâmetros conhecidos."));
+  if(!S.avail.length)box.appendChild(el("span","mut","O carro não indicou parâmetros conhecidos."));
   buildTiles();
 }
 function tileFor(id,name,unit){
@@ -508,29 +646,49 @@ function tileFor(id,name,unit){
 }
 function buildTiles(){
   const g=$("#tiles");g.textContent="";
-  PIDS.filter(d=>S.active.has(d.pid)).forEach(d=>g.appendChild(tileFor(d.pid,d.name,d.unit)));
-  if(S.active.has("0B"))g.appendChild(tileFor("boost","Turbo (relativa)","bar"));
+  SIGNALS.filter(d=>S.active.has(d.id)).forEach(d=>g.appendChild(tileFor(d.id,d.name,d.unit)));
+  if(S.active.has("0B"))g.appendChild(tileFor("boost","Turbo relativo (calc.)","bar"));
+  S.raw.forEach(pid=>{
+    const t=el("div","tile");t.appendChild(el("div","lbl",CBY[pid].name+" (PID "+pid+")"));
+    t.appendChild(el("div","mut",S.rawHex[pid]?S.rawHex[pid]+" · não descodificado":"--"));g.appendChild(t);
+  });
 }
-function setVal(id,v,dp){
-  S.vals[id]=v;
-  const h=S.hist[id]=(S.hist[id]||[]);h.push(v);if(h.length>60)h.shift();
-  const t=$("#t-"+id);if(!t)return;
-  t.querySelector(".v").textContent=v.toFixed(dp);
+const byId=id=>document.getElementById(id);
+function fmt(id,v){
+  const d=SIG[id];
+  if(v==null)return "--";
+  if(d&&d.labels)return d.labels[v];
+  return v.toFixed(d?d.dp:2);
+}
+function setVal(id,v){
+  if(v==null){delete S.vals[id];}else S.vals[id]=v;
+  const h=S.hist[id]=(S.hist[id]||[]);if(v!=null){h.push(v);if(h.length>60)h.shift();}
+  const t=byId("t-"+id);if(!t)return;
+  t.querySelector(".v").textContent=fmt(id,v);
+  if(!h.length)return;
   const mn=Math.min(...h),mx=Math.max(...h),r=(mx-mn)||1;
   t.querySelector("polyline").setAttribute("points",h.map((y,i)=>(i*100/Math.max(h.length-1,1)).toFixed(1)+","+(22-(y-mn)/r*20).toFixed(1)).join(" "));
+}
+/* Pede um PID e atualiza todas as leituras que vêm dele */
+async function readPid(pid){
+  const raw=await send("01"+pid);
+  if(BY[pid]){setVal(pid,decodePid(raw,BY[pid]));return;}
+  const r=decodeComposite(raw,CBY[pid]);
+  CBY[pid].signals.forEach(f=>{if(S.avail.includes(f.id))setVal(f.id,r&&r.values[f.id]!=null?r.values[f.id]:null);});
 }
 async function liveLoop(){
   let n=0;S.t0=Date.now();S.rows=[];
   while(S.live&&S.connected){
-    const ids=[...S.active];if(S.supported.includes(0x33)&&S.active.has("0B")&&!ids.includes("33"))ids.push("33");
-    for(const pid of ids){
+    const pids=[...new Set([...S.active].map(id=>SIG[id].pid))];
+    if(hasPid("33")&&S.active.has("0B")&&!pids.includes("33"))pids.push("33");
+    for(const pid of pids){
       if(!S.live)break;
-      const d=BY[pid];if(n%d.every)continue;
-      try{const v=decodePid(await send("01"+pid),d);if(v!==null)setVal(pid,v,d.dp);}
+      if(n%everyFor(pid))continue;
+      try{await readPid(pid);}
       catch(e){if(!S.connected){S.live=false;break;}}
     }
-    if(S.vals["0B"]!=null)setVal("boost",(S.vals["0B"]-(S.vals["33"]!=null?S.vals["33"]:101.3))/100,2);
-    const row={t:((Date.now()-S.t0)/1000).toFixed(1)};ids.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
+    if(S.vals["0B"]!=null)setVal("boost",(S.vals["0B"]-(S.vals["33"]!=null?S.vals["33"]:101.3))/100);
+    const ids=[...S.active],row={t:((Date.now()-S.t0)/1000).toFixed(1)};ids.forEach(p=>row[p]=S.vals[p]!=null?S.vals[p]:"");
     S.rows.push({ids,row});if(S.rows.length>5000)S.rows.shift();
     n++;await sleep(20);
   }
@@ -539,8 +697,8 @@ async function liveLoop(){
 function stopLive(){S.live=false;}
 function csvText(){
   const ids=[...new Set(S.rows.flatMap(r=>r.ids))];
-  const head=["tempo_s",...ids.map(p=>BY[p].name+" ("+BY[p].unit+")")];
-  return [head.join(";"),...S.rows.map(r=>[r.row.t,...ids.map(p=>r.row[p]===undefined||r.row[p]===""?"":String(Number(r.row[p]).toFixed(BY[p].dp)).replace(".",","))].join(";"))].join("\n");
+  const head=["tempo_s",...ids.map(p=>SIG[p].name+(SIG[p].unit?" ("+SIG[p].unit+")":""))];
+  return [head.join(";"),...S.rows.map(r=>[r.row.t,...ids.map(p=>r.row[p]===undefined||r.row[p]===""?"":String(Number(r.row[p]).toFixed(SIG[p].dp)).replace(".",","))].join(";"))].join("\n");
 }
 
 /* ---------- Avarias ---------- */
